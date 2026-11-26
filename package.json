@@ -1,0 +1,18 @@
+{
+  "name": "utility-storm-predictor",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm --workspace=apps/web run dev",
+    "build": "npm --workspace=packages/core run build && npm --workspace=apps/worker run build && npm --workspace=apps/web run build",
+    "typecheck": "npm --workspace=packages/core run typecheck && npm --workspace=apps/worker run typecheck && npm --workspace=apps/web run typecheck",
+    "test": "npm --workspace=packages/core run test && npm --workspace=apps/worker run test",
+    "test:e2e": "npm --workspace=apps/web run test:e2e",
+    "worker:ingest": "npm --workspace=apps/worker run ingest",
+    "worker:seed-scenarios": "npm --workspace=apps/worker run seed-scenarios"
+  }
+}

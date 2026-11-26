@@ -1,0 +1,57 @@
+@import "tailwindcss";
+
+:root {
+  --bg-canvas: #0B0F14;
+  --surface-glass: rgba(16, 22, 30, 0.86);
+  --border-hairline: rgba(255, 255, 255, 0.09);
+  --ease-command: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-canvas);
+  font-family: var(--font-sans), system-ui, sans-serif;
+  overflow: hidden;
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.glass-panel {
+  background: var(--surface-glass);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--border-hairline);
+}
+
+.drawer-transition {
+  transition: transform 240ms var(--ease-command), opacity 200ms var(--ease-command);
+}
+
+@keyframes subtle-pulse {
+  0%, 100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.9;
+  }
+}
+
+.live-pulse {
+  animation: subtle-pulse 2.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .drawer-transition {
+    transition: none !important;
+  }
+  .live-pulse {
+    animation: none !important;
+    opacity: 0.85;
+  }
+}

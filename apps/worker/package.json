@@ -1,0 +1,22 @@
+{
+  "name": "@usp/worker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "ingest": "node dist/cli.js --mode=live",
+    "seed-scenarios": "node dist/cli.js --seed-scenarios"
+  },
+  "dependencies": {
+    "@usp/core": "*",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.4",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.7"
+  }
+}
