@@ -1,13 +1,10 @@
 import type { Metadata } from 'next';
-import { JetBrains_Mono, Plus_Jakarta_Sans } from 'next/font/google';
+import { JetBrains_Mono, Space_Grotesk, Geist } from 'next/font/google';
 import 'mapbox-gl/dist/mapbox-gl.css';
 import './globals.css';
+import { cn } from "@/lib/utils";
 
-const sans = Plus_Jakarta_Sans({
-  subsets: ['latin'],
-  variable: '--font-sans',
-  display: 'swap',
-});
+const geist = Geist({subsets:['latin'],variable:'--font-sans'});
 
 const mono = JetBrains_Mono({
   subsets: ['latin'],
@@ -16,14 +13,14 @@ const mono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'Utility Storm Predictor & Map — Naga City',
+  title: 'Rawi — Naga Utility Storm Predictor',
   description:
     'Deterministic cascading storm risk modeling for electricity, water, and internet connectivity across Naga City’s 27 barangays.',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${sans.variable} ${mono.variable} dark`}>
+    <html lang="en" className={cn("dark", mono.variable, "font-sans", geist.variable)}>
       <body className="bg-[#0B0F14] text-[#F3F6FA] antialiased selection:bg-amber-500/30 selection:text-amber-100">
         {children}
       </body>

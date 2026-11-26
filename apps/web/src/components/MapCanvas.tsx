@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { UtilityType, ZoneRiskSnapshot } from '@usp/core';
-import { getScoreColor } from '@/lib/theme';
+import { getScoreColor, scaleScoreForHorizon, type ForecastHorizonHours } from '@/lib/theme';
 
 export interface GeoFeature {
   type: 'Feature';
@@ -27,6 +27,7 @@ interface MapCanvasProps {
   geojson: GeoFeatureCollection | null;
   zones: ZoneRiskSnapshot[];
   activeUtility: UtilityType;
+  horizonHours?: ForecastHorizonHours;
   selectedSlug: string | null;
   onSelectZone: (slug: string) => void;
 }
@@ -92,6 +93,7 @@ export function MapCanvas({
   geojson,
   zones,
   activeUtility,
+  horizonHours = 0,
   selectedSlug,
   onSelectZone,
 }: MapCanvasProps) {
@@ -132,11 +134,44 @@ export function MapCanvas({
           fadeDuration: reducedMotion ? 0 : 250,
         });
 
+        map.addControl(
+          new mapboxgl.NavigationControl({ showCompass: true, showZoom: true }),
+          'bottom-right'
+        );
+
         map.on('load', () => {
           if (disposed) return;
 
           const layers = map.getStyle().layers ?? [];
           const firstSymbolId = layers.find((l) => l.type === 'symbol')?.id;
+
+          // Custom-tune dark-v11 basemap hierarchy: mute clutter, sharpen waterways & halos
+          for (const layer of layers) {
+            try {
+              if (layer.id.includes('road') || layer.id.includes('tunnel') || layer.id.includes('bridge')) {
+                if (layer.type === 'line') {
+                  map.setPaintProperty(layer.id, 'line-opacity', 0.28);
+                }
+              } else if (layer.id.includes('landuse') || layer.id.includes('building')) {
+                if (layer.type === 'fill') {
+                  map.setPaintProperty(layer.id, 'fill-opacity', 0.22);
+                }
+              } else if (layer.id === 'water' || layer.id.includes('waterway')) {
+                if (layer.type === 'fill') {
+                  map.setPaintProperty(layer.id, 'fill-color', '#0D1B2A');
+                } else if (layer.type === 'line') {
+                  map.setPaintProperty(layer.id, 'line-color', '#16324F');
+                  map.setPaintProperty(layer.id, 'line-opacity', 0.85);
+                }
+              } else if (layer.type === 'symbol') {
+                map.setPaintProperty(layer.id, 'text-halo-color', '#0B0F14');
+                map.setPaintProperty(layer.id, 'text-halo-width', 1.5);
+                map.setPaintProperty(layer.id, 'text-halo-blur', 0.5);
+              }
+            } catch {
+              // Ignore style layers that do not support a given paint property
+            }
+          }
 
           map.addSource('naga-zones', {
             type: 'geojson',
@@ -166,13 +201,13 @@ export function MapCanvas({
                 'fill-opacity': [
                   'case',
                   ['boolean', ['feature-state', 'selected'], false],
-                  0.68,
+                  0.56,
                   ['boolean', ['feature-state', 'hover'], false],
-                  0.58,
-                  0.42,
+                  0.5,
+                  0.38,
                 ],
-                'fill-color-transition': { duration: reducedMotion ? 0 : 280 },
-                'fill-opacity-transition': { duration: reducedMotion ? 0 : 160 },
+                'fill-color-transition': { duration: reducedMotion ? 0 : 450 },
+                'fill-opacity-transition': { duration: reducedMotion ? 0 : 200 },
               },
             },
             firstSymbolId
@@ -190,12 +225,12 @@ export function MapCanvas({
                   '#F3F6FA',
                   ['boolean', ['feature-state', 'hover'], false],
                   '#CBD5E1',
-                  'rgba(255,255,255,0.18)',
+                  'rgba(255,255,255,0.14)',
                 ],
                 'line-width': [
                   'case',
                   ['boolean', ['feature-state', 'selected'], false],
-                  2.2,
+                  2,
                   ['boolean', ['feature-state', 'hover'], false],
                   1.6,
                   1,
@@ -261,7 +296,8 @@ export function MapCanvas({
     for (const f of geojson.features) {
       const slug = f.properties.slug;
       const z = scoreBySlug.get(slug);
-      const score = z ? z.scores[activeUtility] : 0;
+      const baseScore = z ? z.scores[activeUtility] : 0;
+      const score = scaleScoreForHorizon(baseScore, horizonHours);
       map.setFeatureState(
         { source: 'naga-zones', id: slug },
         {
@@ -277,13 +313,15 @@ export function MapCanvas({
         const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         map.flyTo({
           center: feature.properties.centroid,
-          zoom: Math.max(map.getZoom(), 12.6),
-          duration: reducedMotion ? 0 : 700,
-          padding: { right: 320, top: 60, bottom: 40, left: 40 },
+          zoom: Math.max(map.getZoom(), 12.8),
+          pitch: 28,
+          duration: reducedMotion ? 0 : 900,
+          essential: true,
+          padding: { right: 410, top: 72, bottom: 72, left: 360 },
         });
       }
     }
-  }, [mapReady, geojson, scoreBySlug, activeUtility, selectedSlug]);
+  }, [mapReady, geojson, scoreBySlug, activeUtility, horizonHours, selectedSlug]);
 
   const svgPaths = useMemo(() => (geojson ? projectGeoToSvg(geojson) : []), [geojson]);
   const hoveredZone = hoveredSlug ? scoreBySlug.get(hoveredSlug) : null;

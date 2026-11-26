@@ -49,9 +49,32 @@ export const SCENARIO_OPTIONS = [
   { value: 'shearline-flood', label: 'Sim: Shearline Flood' },
 ] as const;
 
+export const FORECAST_HORIZONS = [
+  { hours: 0, label: '+0h', factor: 1.0 },
+  { hours: 6, label: '+6h', factor: 1.06 },
+  { hours: 12, label: '+12h', factor: 1.12 },
+  { hours: 24, label: '+24h', factor: 1.18 },
+  { hours: 48, label: '+48h', factor: 1.08 },
+] as const;
+
+export type ForecastHorizonHours = (typeof FORECAST_HORIZONS)[number]['hours'];
+
 export function getScoreColor(score: number): string {
   if (score < 25) return TIER_COLORS.low.fill;
   if (score < 50) return TIER_COLORS.moderate.fill;
   if (score < 75) return TIER_COLORS.high.fill;
   return TIER_COLORS.critical.fill;
+}
+
+export function getTierForScore(score: number): SeverityTier {
+  if (score < 25) return 'low';
+  if (score < 50) return 'moderate';
+  if (score < 75) return 'high';
+  return 'critical';
+}
+
+export function scaleScoreForHorizon(baseScore: number, horizonHours: ForecastHorizonHours): number {
+  const entry = FORECAST_HORIZONS.find((h) => h.hours === horizonHours);
+  if (!entry || entry.hours === 0) return baseScore;
+  return Math.max(0, Math.min(100, Math.round(baseScore * entry.factor)));
 }
