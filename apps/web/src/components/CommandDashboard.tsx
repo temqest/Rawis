@@ -22,7 +22,7 @@ import {
   Wind,
   Zap,
 } from 'lucide-react';
-import type { LatestRiskResponse, SeverityTier, UtilityType } from '@usp/core';
+import type { LatestRiskResponse, SeverityTier, UtilityType, ZoneProfile } from '@usp/core';
 import {
   FORECAST_HORIZONS,
   getTierForScore,
@@ -34,8 +34,11 @@ import {
   UTILITY_PALETTES,
   type ForecastHorizonHours,
 } from '@/lib/theme';
-import { MapCanvas, type GeoFeatureCollection } from '@/components/MapCanvas';
+import { MapCanvas, type GeoFeatureCollection, type StormOverlayData } from '@/components/MapCanvas';
 import { InspectorDrawer } from '@/components/InspectorDrawer';
+import { SimulationPlayer } from '@/components/SimulationPlayer';
+import { StormSimulatorView } from '@/components/StormSimulatorView';
+import { useStormSimulation } from '@/hooks/useStormSimulation';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -63,9 +66,10 @@ interface CommandDashboardProps {
   initialRun: LatestRiskResponse;
   initialGeoJson: GeoFeatureCollection;
   provincesGeoJson?: GeoFeatureCollection;
+  zoneProfiles?: ZoneProfile[];
 }
 
-type ActiveView = 'table' | 'map';
+type ActiveView = 'table' | 'map' | 'simulator';
 type TierFilter = 'all' | SeverityTier;
 
 const UTILITIES: UtilityType[] = ['composite', 'power', 'water', 'internet'];
@@ -84,8 +88,47 @@ export function CommandDashboard({
   initialRun,
   initialGeoJson,
   provincesGeoJson,
+  zoneProfiles = [],
 }: CommandDashboardProps) {
-  const [run, setRun] = useState<LatestRiskResponse>(initialRun);
+  const [rawRun, setRun] = useState<LatestRiskResponse>(initialRun);
+  const simulation = useStormSimulation(zoneProfiles);
+
+  const run = useMemo<LatestRiskResponse>(() => {
+    if (simulation.enabled && simulation.frame) {
+      const { eye, preset, zones } = simulation.frame;
+      return {
+        ...rawRun,
+        mode: 'scenario',
+        scenarioSlug: preset.id,
+        stale: false,
+        upstreamAgeMinutes: 0,
+        weatherSummary: {
+          windSpeedKmh: eye.maxWindKmh,
+          windGustKmh: eye.maxGustKmh,
+          rain3hMm: eye.rain3hMm,
+          rain24hMm: eye.rain24hMm,
+          wmoCode: eye.wmoCode,
+          sustainedOutageHours: Math.max(0, eye.hourOffset),
+          completeness: 1,
+        },
+        zones,
+      };
+    }
+    return rawRun;
+  }, [rawRun, simulation.enabled, simulation.frame]);
+
+  const stormOverlay = useMemo<StormOverlayData | null>(() => {
+    if (!simulation.enabled || !simulation.frame) return null;
+    const { eye, fullPath, traversedPath } = simulation.frame;
+    return {
+      eyeCoordinates: eye.eyeCoordinates,
+      eyewallRadiusKm: eye.eyewallRadiusKm,
+      galeRadiusKm: eye.galeRadiusKm,
+      maxGustKmh: eye.maxGustKmh,
+      fullPath,
+      traversedPath,
+    };
+  }, [simulation.enabled, simulation.frame]);
   const [geojson] = useState<GeoFeatureCollection>(initialGeoJson);
   const [activeView, setActiveView] = useState<ActiveView>('map');
   const [activeUtility, setActiveUtility] = useState<UtilityType>('composite');
@@ -120,6 +163,7 @@ export function CommandDashboard({
   }, [searchQuery, tierFilter, criticalOnly, activeUtility, activeProvince]);
 
   const handleModeChange = useCallback(async (nextMode: string) => {
+    simulation.stopSimulation();
     setModeValue(nextMode);
     setLoadingMode(true);
     try {
@@ -135,7 +179,7 @@ export function CommandDashboard({
     } finally {
       setLoadingMode(false);
     }
-  }, []);
+  }, [simulation]);
 
   useEffect(() => {
     if (modeValue !== 'live' || !autoRefresh) return;
@@ -309,6 +353,23 @@ export function CommandDashboard({
                   <LayoutDashboard className="h-4 w-4 shrink-0" />
                   <span>Risk Dashboard</span>
                 </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  data-testid="nav-storm-simulator"
+                  onClick={() => {
+                    if (!simulation.enabled) simulation.startSimulation();
+                    setActiveView('simulator');
+                  }}
+                  className={`w-full justify-start gap-2.5 text-xs font-medium ${
+                    activeView === 'simulator'
+                      ? 'border border-violet-500/40 bg-violet-500/15 text-violet-200 hover:bg-violet-500/20 hover:text-violet-100'
+                      : 'text-[#9AA7B8] hover:bg-white/[0.05] hover:text-[#F3F6FA]'
+                  }`}
+                >
+                  <Activity className="h-4 w-4 shrink-0 text-violet-400" />
+                  <span>Storm Simulator</span>
+                </Button>
               </div>
             </div>
 
@@ -449,7 +510,11 @@ export function CommandDashboard({
               <span className="text-[#9AA7B8]">Region V · Bicol</span>
               <ChevronRight className="h-3.5 w-3.5 text-[#637184]" />
               <span className="font-medium text-[#F3F6FA]">
-                {activeView === 'table' ? 'Dashboard' : 'Field Map'}
+                {activeView === 'table'
+                  ? 'Dashboard'
+                  : activeView === 'simulator'
+                  ? 'Storm Simulator'
+                  : 'Field Map'}
               </span>
             </nav>
           </div>
@@ -513,6 +578,24 @@ export function CommandDashboard({
                 </option>
               ))}
             </select>
+
+            <Button
+              type="button"
+              size="sm"
+              data-testid="toggle-storm-timeline"
+              aria-pressed={simulation.enabled}
+              onClick={() =>
+                simulation.enabled ? simulation.stopSimulation() : simulation.startSimulation()
+              }
+              className={`h-8 gap-1.5 border px-2.5 text-xs font-medium transition-colors ${
+                simulation.enabled
+                  ? 'border-violet-400/50 bg-violet-600 text-white hover:bg-violet-500'
+                  : 'border-white/[0.1] bg-[#11161D] text-[#CBD5E1] hover:bg-white/[0.08] hover:text-white'
+              }`}
+            >
+              <Activity className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Storm Timeline</span>
+            </Button>
           </div>
         </header>
 
@@ -541,7 +624,21 @@ export function CommandDashboard({
         )}
 
         {/* Main Content Body */}
-        {activeView === 'table' ? (
+        {activeView === 'simulator' ? (
+          <StormSimulatorView
+            simulation={simulation}
+            geojson={geojson}
+            provincesGeoJson={provincesGeoJson}
+            zones={run.zones}
+            activeUtility={activeUtility}
+            selectedSlug={selectedSlug}
+            activeProvince={activeProvince}
+            zoomFocusNonce={zoomFocusNonce}
+            stormOverlay={stormOverlay}
+            onSelectProvince={setActiveProvince}
+            onSelectZone={(slug) => setSelectedSlug(slug)}
+          />
+        ) : activeView === 'table' ? (
           <div className="cockpit-scroll min-h-0 flex-1 overflow-y-auto">
             <div className="space-y-5 p-4 sm:p-6">
               {/* 4-Column KPI Summary Row */}
@@ -871,14 +968,19 @@ export function CommandDashboard({
               provincesGeoJson={provincesGeoJson}
               zones={run.zones}
               activeUtility={activeUtility}
-              horizonHours={horizonHours}
+              horizonHours={simulation.enabled ? 0 : horizonHours}
               selectedSlug={selectedSlug}
               activeProvince={activeProvince}
               zoomFocusNonce={zoomFocusNonce}
+              stormOverlay={stormOverlay}
               onSelectProvince={setActiveProvince}
               onSelectZone={(slug) => setSelectedSlug(slug)}
             />
           </div>
+        )}
+
+        {simulation.enabled && activeView !== 'simulator' && (
+          <SimulationPlayer simulation={simulation} />
         )}
       </div>
 

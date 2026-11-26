@@ -21,6 +21,15 @@ import {
 
 export type { GeoFeature, GeoFeatureCollection };
 
+export interface StormOverlayData {
+  eyeCoordinates: [number, number];
+  eyewallRadiusKm: number;
+  galeRadiusKm: number;
+  maxGustKmh: number;
+  fullPath: [number, number][];
+  traversedPath: [number, number][];
+}
+
 interface MapCanvasProps {
   geojson: GeoFeatureCollection | null;
   provincesGeoJson?: GeoFeatureCollection | null;
@@ -30,6 +39,7 @@ interface MapCanvasProps {
   selectedSlug: string | null;
   activeProvince: string;
   zoomFocusNonce?: number;
+  stormOverlay?: StormOverlayData | null;
   onSelectProvince: (province: string) => void;
   onSelectZone: (slug: string) => void;
 }
@@ -97,6 +107,22 @@ function projectRingToPath(
   );
 }
 
+function createCircleRing(
+  center: [number, number],
+  radiusKm: number,
+  steps = 48
+): [number, number][] {
+  const [lon, lat] = center;
+  const latDeg = radiusKm / 110.574;
+  const lonDeg = radiusKm / (111.32 * Math.max(0.2, Math.cos((lat * Math.PI) / 180)));
+  const ring: [number, number][] = [];
+  for (let i = 0; i <= steps; i++) {
+    const angle = (i / steps) * Math.PI * 2;
+    ring.push([lon + Math.cos(angle) * lonDeg, lat + Math.sin(angle) * latDeg]);
+  }
+  return ring;
+}
+
 export function MapCanvas({
   geojson,
   provincesGeoJson,
@@ -106,6 +132,7 @@ export function MapCanvas({
   selectedSlug,
   activeProvince,
   zoomFocusNonce = 0,
+  stormOverlay = null,
   onSelectProvince,
   onSelectZone,
 }: MapCanvasProps) {
@@ -132,6 +159,8 @@ export function MapCanvas({
     for (const z of zones) map.set(z.slug, z);
     return map;
   }, [zones]);
+  const scoreBySlugRef = useRef(scoreBySlug);
+  scoreBySlugRef.current = scoreBySlug;
 
   const microSectors = useMemo(() => {
     if (!geojson) return null;
@@ -231,6 +260,26 @@ export function MapCanvas({
           });
 
           map.addSource('infra-nodes', {
+            type: 'geojson',
+            data: { type: 'FeatureCollection', features: [] },
+          });
+
+          map.addSource('storm-track-full', {
+            type: 'geojson',
+            data: { type: 'FeatureCollection', features: [] },
+          });
+
+          map.addSource('storm-track-traversed', {
+            type: 'geojson',
+            data: { type: 'FeatureCollection', features: [] },
+          });
+
+          map.addSource('storm-wind-field', {
+            type: 'geojson',
+            data: { type: 'FeatureCollection', features: [] },
+          });
+
+          map.addSource('storm-eye', {
             type: 'geojson',
             data: { type: 'FeatureCollection', features: [] },
           });
@@ -412,6 +461,78 @@ export function MapCanvas({
             },
           });
 
+          // 5. Animated Storm Simulation Layers (wind field, track path, pulsing eyewall)
+          map.addLayer({
+            id: 'storm-wind-gale-fill',
+            type: 'fill',
+            source: 'storm-wind-field',
+            filter: ['==', ['get', 'band'], 'gale'],
+            paint: {
+              'fill-color': '#8B5CF6',
+              'fill-opacity': 0.11,
+              'fill-outline-color': 'rgba(167, 139, 250, 0.45)',
+            },
+          });
+
+          map.addLayer({
+            id: 'storm-wind-eyewall-fill',
+            type: 'fill',
+            source: 'storm-wind-field',
+            filter: ['==', ['get', 'band'], 'eyewall'],
+            paint: {
+              'fill-color': '#F43F5E',
+              'fill-opacity': 0.22,
+              'fill-outline-color': 'rgba(251, 113, 133, 0.75)',
+            },
+          });
+
+          map.addLayer({
+            id: 'storm-track-full-line',
+            type: 'line',
+            source: 'storm-track-full',
+            paint: {
+              'line-color': 'rgba(226, 232, 240, 0.4)',
+              'line-width': 2,
+              'line-dasharray': [3, 3],
+            },
+          });
+
+          map.addLayer({
+            id: 'storm-track-traversed-line',
+            type: 'line',
+            source: 'storm-track-traversed',
+            paint: {
+              'line-color': '#A855F7',
+              'line-width': 3.2,
+              'line-opacity': 0.9,
+            },
+          });
+
+          map.addLayer({
+            id: 'storm-eye-halo',
+            type: 'circle',
+            source: 'storm-eye',
+            paint: {
+              'circle-radius': 18,
+              'circle-color': '#F43F5E',
+              'circle-opacity': 0.28,
+              'circle-stroke-width': 1.5,
+              'circle-stroke-color': '#FB7185',
+            },
+          });
+
+          map.addLayer({
+            id: 'storm-eye-core',
+            type: 'circle',
+            source: 'storm-eye',
+            paint: {
+              'circle-radius': 6.5,
+              'circle-color': '#F8FAFC',
+              'circle-stroke-width': 2.5,
+              'circle-stroke-color': '#F43F5E',
+            },
+          });
+
           // Interactive hover for Infrastructure Nodes > Micro-Sectors > Zones
           let currentHover: string | null = null;
 
@@ -470,7 +591,7 @@ export function MapCanvas({
             map.setFeatureState({ source: 'bicol-zones', id: slug }, { hover: true });
 
             if (map.getZoom() < 10.2) {
-              const z = scoreBySlug.get(slug);
+              const z = scoreBySlugRef.current.get(slug);
               if (z) {
                 setHoveredInfo({
                   title: props?.name ?? z.name,
@@ -521,18 +642,23 @@ export function MapCanvas({
       mapRef.current = null;
       setMapReady(false);
     };
-  }, [hasMapbox, mapboxToken, geojson, provincesGeoJson, scoreBySlug]);
+  }, [hasMapbox, mapboxToken, geojson, provincesGeoJson]);
 
-  // Update dynamic per-utility colors, micro-sectors, and infrastructure overlays
+  // Update fill-color expression only when utility palette changes
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !mapReady || !geojson) return;
-
+    if (!map || !mapReady) return;
     map.setPaintProperty(
       'zones-fill',
       'fill-color',
       getMapboxFillExpression(activeUtility) as import('mapbox-gl').ExpressionSpecification
     );
+  }, [mapReady, activeUtility]);
+
+  // Update dynamic per-utility colors, micro-sectors, and infrastructure overlays
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady || !geojson) return;
 
     for (const f of geojson.features) {
       const slug = f.properties.slug;
@@ -578,6 +704,86 @@ export function MapCanvas({
     showMicroGrid,
     showInfrastructure,
   ]);
+
+  // Sync Animated Storm Track, Wind Radii & Eye Position in Mapbox
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+
+    type GeoData = import('mapbox-gl').GeoJSONSourceSpecification['data'];
+    const empty: GeoData = { type: 'FeatureCollection', features: [] };
+
+    const fullSrc = map.getSource('storm-track-full') as import('mapbox-gl').GeoJSONSource | undefined;
+    const travSrc = map.getSource('storm-track-traversed') as import('mapbox-gl').GeoJSONSource | undefined;
+    const windSrc = map.getSource('storm-wind-field') as import('mapbox-gl').GeoJSONSource | undefined;
+    const eyeSrc = map.getSource('storm-eye') as import('mapbox-gl').GeoJSONSource | undefined;
+
+    if (!stormOverlay) {
+      fullSrc?.setData(empty);
+      travSrc?.setData(empty);
+      windSrc?.setData(empty);
+      eyeSrc?.setData(empty);
+      return;
+    }
+
+    fullSrc?.setData({
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          properties: {},
+          geometry: { type: 'LineString', coordinates: stormOverlay.fullPath },
+        },
+      ],
+    } as unknown as GeoData);
+
+    travSrc?.setData({
+      type: 'FeatureCollection',
+      features:
+        stormOverlay.traversedPath.length >= 2
+          ? [
+              {
+                type: 'Feature',
+                properties: {},
+                geometry: { type: 'LineString', coordinates: stormOverlay.traversedPath },
+              },
+            ]
+          : [],
+    } as unknown as GeoData);
+
+    windSrc?.setData({
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          properties: { band: 'gale' },
+          geometry: {
+            type: 'Polygon',
+            coordinates: [createCircleRing(stormOverlay.eyeCoordinates, stormOverlay.galeRadiusKm)],
+          },
+        },
+        {
+          type: 'Feature',
+          properties: { band: 'eyewall' },
+          geometry: {
+            type: 'Polygon',
+            coordinates: [createCircleRing(stormOverlay.eyeCoordinates, stormOverlay.eyewallRadiusKm)],
+          },
+        },
+      ],
+    } as unknown as GeoData);
+
+    eyeSrc?.setData({
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          properties: { maxGustKmh: stormOverlay.maxGustKmh },
+          geometry: { type: 'Point', coordinates: stormOverlay.eyeCoordinates },
+        },
+      ],
+    } as unknown as GeoData);
+  }, [mapReady, stormOverlay]);
 
   // Fly to selected zone (deep zoom into micro-sectors)
   useEffect(() => {
@@ -704,8 +910,34 @@ export function MapCanvas({
             })
         : [];
 
-    return { zonePaths, focusedMicroSectors, svgNodes, isZoomed: Boolean(selectedFeature || activeProvince !== 'All') };
-  }, [geojson, selectedSlug, activeProvince, showMicroGrid, showInfrastructure, infrastructure, scoreBySlug, activeUtility, horizonHours]);
+    const stormSvg = stormOverlay
+      ? {
+          fullPathPoints: stormOverlay.fullPath
+            .map(([lon, lat]) => {
+              const [x, y] = project(lon, lat);
+              return `${x.toFixed(1)},${y.toFixed(1)}`;
+            })
+            .join(' '),
+          traversedPathPoints: stormOverlay.traversedPath
+            .map(([lon, lat]) => {
+              const [x, y] = project(lon, lat);
+              return `${x.toFixed(1)},${y.toFixed(1)}`;
+            })
+            .join(' '),
+          eyePx: project(stormOverlay.eyeCoordinates[0], stormOverlay.eyeCoordinates[1]),
+          eyewallR: (stormOverlay.eyewallRadiusKm / 111.32) * scale,
+          galeR: (stormOverlay.galeRadiusKm / 111.32) * scale,
+        }
+      : null;
+
+    return {
+      zonePaths,
+      focusedMicroSectors,
+      svgNodes,
+      stormSvg,
+      isZoomed: Boolean(selectedFeature || activeProvince !== 'All'),
+    };
+  }, [geojson, selectedSlug, activeProvince, showMicroGrid, showInfrastructure, infrastructure, scoreBySlug, activeUtility, horizonHours, stormOverlay]);
 
   return (
     <div
@@ -928,6 +1160,60 @@ export function MapCanvas({
                   />
                 );
               })}
+
+              {/* Animated Storm Track, Wind Radii & Pulsing Eye (SVG Fallback) */}
+              {svgScene.stormSvg && (
+                <g data-testid="svg-storm-overlay" className="pointer-events-none">
+                  <circle
+                    cx={svgScene.stormSvg.eyePx[0]}
+                    cy={svgScene.stormSvg.eyePx[1]}
+                    r={svgScene.stormSvg.galeR}
+                    fill="rgba(139, 92, 246, 0.11)"
+                    stroke="rgba(167, 139, 250, 0.45)"
+                    strokeWidth={1.2}
+                    strokeDasharray="4 3"
+                  />
+                  <circle
+                    cx={svgScene.stormSvg.eyePx[0]}
+                    cy={svgScene.stormSvg.eyePx[1]}
+                    r={svgScene.stormSvg.eyewallR}
+                    fill="rgba(244, 63, 94, 0.22)"
+                    stroke="rgba(251, 113, 133, 0.78)"
+                    strokeWidth={1.6}
+                  />
+                  <polyline
+                    points={svgScene.stormSvg.fullPathPoints}
+                    fill="none"
+                    stroke="rgba(226, 232, 240, 0.38)"
+                    strokeWidth={1.8}
+                    strokeDasharray="5 4"
+                  />
+                  <polyline
+                    points={svgScene.stormSvg.traversedPathPoints}
+                    fill="none"
+                    stroke="#A855F7"
+                    strokeWidth={2.8}
+                    strokeLinecap="round"
+                  />
+                  <circle
+                    cx={svgScene.stormSvg.eyePx[0]}
+                    cy={svgScene.stormSvg.eyePx[1]}
+                    r={14}
+                    fill="rgba(244, 63, 94, 0.25)"
+                    stroke="#FB7185"
+                    strokeWidth={1.5}
+                  />
+                  <circle
+                    data-testid="svg-storm-eye"
+                    cx={svgScene.stormSvg.eyePx[0]}
+                    cy={svgScene.stormSvg.eyePx[1]}
+                    r={5.5}
+                    fill="#F8FAFC"
+                    stroke="#F43F5E"
+                    strokeWidth={2.5}
+                  />
+                </g>
+              )}
             </svg>
           )}
         </div>

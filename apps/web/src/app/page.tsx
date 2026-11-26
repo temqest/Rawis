@@ -1,14 +1,15 @@
-import { getRunWithFallback, loadProvincesGeoJson, loadSeedGeoJson } from '@/lib/serverStore';
+import { getRunWithFallback, loadProvincesGeoJson, loadSeedGeoJson, loadSeedZones } from '@/lib/serverStore';
 import { CommandDashboard } from '@/components/CommandDashboard';
 import type { GeoFeatureCollection } from '@/lib/microGrid';
 
 export const dynamic = 'force-dynamic';
 
 export default async function HomePage() {
-  const [liveRun, geojson, provincesGeoJson] = await Promise.all([
+  const [liveRun, geojson, provincesGeoJson, zoneProfiles] = await Promise.all([
     getRunWithFallback('live', null),
     loadSeedGeoJson(),
     loadProvincesGeoJson(),
+    loadSeedZones(),
   ]);
 
   if (!liveRun) {
@@ -24,6 +25,7 @@ export default async function HomePage() {
       initialRun={liveRun}
       initialGeoJson={geojson as GeoFeatureCollection}
       provincesGeoJson={provincesGeoJson as GeoFeatureCollection}
+      zoneProfiles={zoneProfiles}
     />
   );
 }
