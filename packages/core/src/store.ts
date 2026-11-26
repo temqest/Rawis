@@ -134,7 +134,7 @@ export class LocalFileRiskStore implements RiskStore {
       latestLiveIngestAt: latest?.computedAt ?? null,
       upstreamAgeMinutes: latest?.upstreamAgeMinutes ?? null,
       stale: latest?.stale ?? true,
-      zoneCount: latest?.zones.length ?? 27,
+      zoneCount: latest?.zones.length ?? 140,
     };
   }
 }
@@ -322,7 +322,7 @@ export class SupabaseRiskStore implements RiskStore {
       latestLiveIngestAt: latest?.computedAt ?? null,
       upstreamAgeMinutes: latest?.upstreamAgeMinutes ?? null,
       stale: latest?.stale ?? true,
-      zoneCount: latest?.zones.length ?? 27,
+      zoneCount: latest?.zones.length ?? 140,
     };
   }
 }

@@ -6,28 +6,36 @@ import {
   type RiskStore,
   type ZoneProfile,
 } from '@usp/core';
-import { buildPayloadHash, fetchNagaWeather } from './openMeteo.js';
+import { buildPayloadHash, fetchBicolWeather } from './openMeteo.js';
 import { SCENARIO_PRESETS } from './scenarios.js';
 
-export async function loadNagaZones(seedDir?: string): Promise<ZoneProfile[]> {
+export async function loadBicolZones(seedDir?: string): Promise<ZoneProfile[]> {
   const base =
     seedDir ??
     path.resolve(process.cwd(), '..', '..', 'supabase', 'seed');
-  const vulnPath = path.join(base, 'naga_vulnerability.json');
-  const raw = await fs.readFile(vulnPath, 'utf8');
-  const parsed = JSON.parse(raw) as { zones: ZoneProfile[] };
-  return parsed.zones;
+  try {
+    const bicolRaw = await fs.readFile(path.join(base, 'bicol_vulnerability.json'), 'utf8');
+    const parsed = JSON.parse(bicolRaw) as { zones: ZoneProfile[] };
+    return parsed.zones;
+  } catch {
+    const vulnPath = path.join(base, 'naga_vulnerability.json');
+    const raw = await fs.readFile(vulnPath, 'utf8');
+    const parsed = JSON.parse(raw) as { zones: ZoneProfile[] };
+    return parsed.zones;
+  }
 }
+
+export const loadNagaZones = loadBicolZones;
 
 export async function runLiveIngestion(
   store: RiskStore,
   options?: { fetchImpl?: typeof fetch; seedDir?: string }
 ): Promise<{ status: 'inserted' | 'skipped' | 'degraded_fallback'; runKey?: string }> {
-  const zones = await loadNagaZones(options?.seedDir);
+  const zones = await loadBicolZones(options?.seedDir);
 
   try {
-    const weather = await fetchNagaWeather(options?.fetchImpl);
-    const runKey = `live:${weather.sourceTimestamp}:open_meteo`;
+    const weather = await fetchBicolWeather(options?.fetchImpl);
+    const runKey = `live:${weather.sourceTimestamp}:open_meteo:bicol-v2`;
 
     if (await store.hasRunKey(runKey, weather.payloadHash)) {
       return { status: 'skipped', runKey };
@@ -37,7 +45,9 @@ export async function runLiveIngestion(
       0,
       Math.round((Date.now() - Date.parse(weather.sourceTimestamp)) / 60_000)
     );
-    const scored = scoreAllZones(zones, weather.metrics, ageMinutes);
+    const scored = scoreAllZones(zones, weather.metrics, ageMinutes, {
+      provinceWeather: weather.provinceMetrics,
+    });
 
     const res = await store.saveAndActivateRun({
       runId: crypto.randomUUID(),
@@ -64,15 +74,15 @@ export async function seedAllScenarios(
   store: RiskStore,
   options?: { seedDir?: string }
 ): Promise<{ inserted: number; skipped: number }> {
-  const zones = await loadNagaZones(options?.seedDir);
+  const zones = await loadBicolZones(options?.seedDir);
   let inserted = 0;
   let skipped = 0;
 
   for (const preset of SCENARIO_PRESETS) {
     const fixedTs = '2026-11-26T00:00:00.000Z';
-    const runKey = `scenario:${preset.slug}:cascade-v1`;
-    const payloadHash = buildPayloadHash('scenario_sim', `${fixedTs}:${preset.slug}`, preset.metrics);
-    const scored = scoreAllZones(zones, preset.metrics, 0);
+    const runKey = `scenario:${preset.slug}:cascade-v2-bicol`;
+    const payloadHash = buildPayloadHash('scenario_sim', `${fixedTs}:${preset.slug}:bicol-v2`, preset.metrics);
+    const scored = scoreAllZones(zones, preset.metrics, 0, { scenarioSlug: preset.slug });
 
     const res = await store.saveAndActivateRun({
       runId: crypto.randomUUID(),

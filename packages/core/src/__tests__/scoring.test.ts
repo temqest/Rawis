@@ -156,4 +156,28 @@ describe('Deterministic Cascade Scoring Engine', () => {
     expect(bounded.summaryText).toContain('Panicuason');
     expect(templateOnly.summaryText).toContain('SIMULATION: signal-4');
   });
+
+  it('produces regional spatial differentiation across Bicol provinces', () => {
+    const catanduanesZone: ZoneProfile = {
+      ...uplandZone,
+      slug: 'virac',
+      name: 'Virac',
+      province: 'Catanduanes',
+      coastalExposure: 0.88,
+      centroid: [124.23, 13.58],
+    };
+    const masbateZone: ZoneProfile = {
+      ...riverZone,
+      slug: 'masbate-city',
+      name: 'Masbate City',
+      province: 'Masbate',
+      coastalExposure: 0.42,
+      centroid: [123.62, 12.37],
+    };
+    const res = scoreAllZones([catanduanesZone, masbateZone], calmWeather, 0, { scenarioSlug: 'signal-4' });
+    const virac = res.zones.find((z) => z.slug === 'virac')!;
+    const masbate = res.zones.find((z) => z.slug === 'masbate-city')!;
+    expect(virac.scores.power).toBeGreaterThan(masbate.scores.power);
+    expect(virac.province).toBe('Catanduanes');
+  });
 });

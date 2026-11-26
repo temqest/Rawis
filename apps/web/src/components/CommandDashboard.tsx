@@ -11,6 +11,7 @@ import {
   Droplets,
   Layers,
   LayoutDashboard,
+  ListFilter,
   Map as MapIcon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -25,10 +26,12 @@ import type { LatestRiskResponse, SeverityTier, UtilityType } from '@usp/core';
 import {
   FORECAST_HORIZONS,
   getTierForScore,
+  getUtilityScoreColor,
   scaleScoreForHorizon,
   SCENARIO_OPTIONS,
   TIER_COLORS,
   UTILITY_LABELS,
+  UTILITY_PALETTES,
   type ForecastHorizonHours,
 } from '@/lib/theme';
 import { MapCanvas, type GeoFeatureCollection } from '@/components/MapCanvas';
@@ -59,25 +62,50 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 interface CommandDashboardProps {
   initialRun: LatestRiskResponse;
   initialGeoJson: GeoFeatureCollection;
+  provincesGeoJson?: GeoFeatureCollection;
 }
 
 type ActiveView = 'table' | 'map';
 type TierFilter = 'all' | SeverityTier;
 
 const UTILITIES: UtilityType[] = ['composite', 'power', 'water', 'internet'];
+const PROVINCE_FILTERS = [
+  'All',
+  'Camarines Norte',
+  'Camarines Sur',
+  'Naga City',
+  'Albay',
+  'Sorsogon',
+  'Catanduanes',
+  'Masbate',
+] as const;
 
-export function CommandDashboard({ initialRun, initialGeoJson }: CommandDashboardProps) {
+export function CommandDashboard({
+  initialRun,
+  initialGeoJson,
+  provincesGeoJson,
+}: CommandDashboardProps) {
   const [run, setRun] = useState<LatestRiskResponse>(initialRun);
   const [geojson] = useState<GeoFeatureCollection>(initialGeoJson);
-  const [activeView, setActiveView] = useState<ActiveView>('table');
+  const [activeView, setActiveView] = useState<ActiveView>('map');
   const [activeUtility, setActiveUtility] = useState<UtilityType>('composite');
   const [horizonHours, setHorizonHours] = useState<ForecastHorizonHours>(0);
   const [selectedSlug, setSelectedSlug] = useState<string | null>(null);
+  const [activeProvince, setActiveProvince] = useState<string>('All');
+  const [zoomFocusNonce, setZoomFocusNonce] = useState(0);
+  const [showHotspotsRail, setShowHotspotsRail] = useState(false);
+
   const [modeValue, setModeValue] = useState<string>(
     initialRun.mode === 'scenario' && initialRun.scenarioSlug ? initialRun.scenarioSlug : 'live'
   );
   const [loadingMode, setLoadingMode] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
+
+  useEffect(() => {
+    if (window.innerWidth < 768) {
+      setSidebarOpen(false);
+    }
+  }, []);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [tierFilter, setTierFilter] = useState<TierFilter>('all');
@@ -85,11 +113,11 @@ export function CommandDashboard({ initialRun, initialGeoJson }: CommandDashboar
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [criticalOnly, setCriticalOnly] = useState(false);
 
-  const PAGE_SIZE = 10;
+  const PAGE_SIZE = 12;
 
   useEffect(() => {
     setPage(1);
-  }, [searchQuery, tierFilter, criticalOnly, activeUtility]);
+  }, [searchQuery, tierFilter, criticalOnly, activeUtility, activeProvince]);
 
   const handleModeChange = useCallback(async (nextMode: string) => {
     setModeValue(nextMode);
@@ -146,6 +174,11 @@ export function CommandDashboard({ initialRun, initialGeoJson }: CommandDashboar
     [run.zones, selectedSlug]
   );
 
+  const selectedFeature = useMemo(
+    () => (selectedSlug ? geojson.features.find((f) => f.properties.slug === selectedSlug) ?? null : null),
+    [geojson.features, selectedSlug]
+  );
+
   const projectedZones = useMemo(() => {
     return run.zones.map((z) => {
       const composite = scaleScoreForHorizon(z.scores.composite, horizonHours);
@@ -165,6 +198,11 @@ export function CommandDashboard({ initialRun, initialGeoJson }: CommandDashboar
     const q = searchQuery.trim().toLowerCase();
     return projectedZones
       .filter((z) => {
+        if (activeProvince === 'Naga City') {
+          if (z.municipality !== 'Naga City') return false;
+        } else if (activeProvince !== 'All') {
+          if (z.province !== activeProvince) return false;
+        }
         if (criticalOnly && z.projected.activeTier !== 'high' && z.projected.activeTier !== 'critical') {
           return false;
         }
@@ -174,6 +212,8 @@ export function CommandDashboard({ initialRun, initialGeoJson }: CommandDashboar
         if (q) {
           return (
             z.name.toLowerCase().includes(q) ||
+            (z.province ?? '').toLowerCase().includes(q) ||
+            (z.electricCoop ?? '').toLowerCase().includes(q) ||
             z.feederGroup.toLowerCase().includes(q) ||
             z.slug.toLowerCase().includes(q)
           );
@@ -181,7 +221,7 @@ export function CommandDashboard({ initialRun, initialGeoJson }: CommandDashboar
         return true;
       })
       .sort((a, b) => b.projected.activeScore - a.projected.activeScore);
-  }, [projectedZones, searchQuery, tierFilter, criticalOnly]);
+  }, [projectedZones, activeProvince, searchQuery, tierFilter, criticalOnly]);
 
   const totalPages = Math.max(1, Math.ceil(filteredZones.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -189,6 +229,8 @@ export function CommandDashboard({ initialRun, initialGeoJson }: CommandDashboar
     () => filteredZones.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE),
     [filteredZones, safePage]
   );
+
+  const topHotspots = useMemo(() => filteredZones.slice(0, 8), [filteredZones]);
 
   const highOrCriticalCount = useMemo(
     () =>
@@ -198,25 +240,38 @@ export function CommandDashboard({ initialRun, initialGeoJson }: CommandDashboar
     [projectedZones]
   );
 
+  const handleZoomToDetail = useCallback((slug: string) => {
+    setSelectedSlug(slug);
+    setActiveView('map');
+    setZoomFocusNonce((n) => n + 1);
+  }, []);
+
   const isSimulation = run.mode === 'scenario';
 
   return (
     <div className="flex h-dvh w-screen overflow-hidden bg-[#0B0F14] text-[#F3F6FA]">
-      {/* Left Operational Sidebar */}
+      {/* Left Operational Sidebar (drawer overlay on mobile, static rail on md+) */}
+      {sidebarOpen && (
+        <div
+          className="fixed inset-0 z-30 bg-black/50 md:hidden"
+          onClick={() => setSidebarOpen(false)}
+          aria-hidden="true"
+        />
+      )}
       <aside
         aria-label="Operations navigation"
-        className={`cockpit-transition flex shrink-0 flex-col border-r border-white/[0.08] bg-[#0E1319] ${
-          sidebarOpen ? 'w-[252px]' : 'w-0 overflow-hidden border-r-0'
+        className={`cockpit-transition fixed inset-y-0 left-0 z-40 flex shrink-0 flex-col border-r border-white/[0.08] bg-[#0E1319] md:static ${
+          sidebarOpen ? 'w-[258px] translate-x-0' : 'w-0 -translate-x-full overflow-hidden border-r-0 md:translate-x-0'
         }`}
       >
         {/* Rawi Brand Header */}
         <div className="flex h-14 items-center justify-between border-b border-white/[0.08] px-4">
           <div className="flex items-baseline gap-2">
-            <span className="text-base font-bold tracking-tight text-[#F3F6FA]">Rawi</span>
+            <h1 className="text-base font-bold tracking-tight text-[#F3F6FA]">Rawi</h1>
             <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
           </div>
           <Badge variant="outline" className="font-mono-tabular border-white/10 text-[10px] text-[#9AA7B8]">
-            Naga · Ops
+            Bicol · Ops
           </Badge>
         </div>
 
@@ -231,6 +286,19 @@ export function CommandDashboard({ initialRun, initialGeoJson }: CommandDashboar
                 <Button
                   type="button"
                   variant="ghost"
+                  onClick={() => setActiveView('map')}
+                  className={`w-full justify-start gap-2.5 text-xs font-medium ${
+                    activeView === 'map'
+                      ? 'border border-amber-500/30 bg-amber-500/15 text-amber-200 hover:bg-amber-500/20 hover:text-amber-100'
+                      : 'text-[#9AA7B8] hover:bg-white/[0.05] hover:text-[#F3F6FA]'
+                  }`}
+                >
+                  <MapIcon className="h-4 w-4 shrink-0" />
+                  <span>Bicol Field Map</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
                   onClick={() => setActiveView('table')}
                   className={`w-full justify-start gap-2.5 text-xs font-medium ${
                     activeView === 'table'
@@ -240,19 +308,6 @@ export function CommandDashboard({ initialRun, initialGeoJson }: CommandDashboar
                 >
                   <LayoutDashboard className="h-4 w-4 shrink-0" />
                   <span>Risk Dashboard</span>
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  onClick={() => setActiveView('map')}
-                  className={`w-full justify-start gap-2.5 text-xs font-medium ${
-                    activeView === 'map'
-                      ? 'border border-amber-500/30 bg-amber-500/15 text-amber-200 hover:bg-amber-500/20 hover:text-amber-100'
-                      : 'text-[#9AA7B8] hover:bg-white/[0.05] hover:text-[#F3F6FA]'
-                  }`}
-                >
-                  <MapIcon className="h-4 w-4 shrink-0" />
-                  <span>Naga Field Map</span>
                 </Button>
               </div>
             </div>
@@ -266,6 +321,7 @@ export function CommandDashboard({ initialRun, initialGeoJson }: CommandDashboar
               <div className="space-y-1">
                 {UTILITIES.map((u, idx) => {
                   const active = activeUtility === u;
+                  const palette = UTILITY_PALETTES[u];
                   const Icon =
                     u === 'power' ? Zap : u === 'water' ? Droplets : u === 'internet' ? Wifi : Layers;
                   return (
@@ -278,18 +334,47 @@ export function CommandDashboard({ initialRun, initialGeoJson }: CommandDashboar
                       onClick={() => setActiveUtility(u)}
                       className={`w-full justify-between px-2.5 text-xs font-medium ${
                         active
-                          ? 'bg-white/[0.08] text-[#F3F6FA] hover:bg-white/[0.1]'
+                          ? 'bg-white/[0.1] text-[#F3F6FA] hover:bg-white/[0.12]'
                           : 'text-[#9AA7B8] hover:bg-white/[0.04] hover:text-[#F3F6FA]'
                       }`}
                     >
                       <span className="flex items-center gap-2.5">
-                        <Icon className="h-3.5 w-3.5 shrink-0" />
+                        <Icon className="h-3.5 w-3.5 shrink-0" style={{ color: palette.accent }} />
                         <span>{UTILITY_LABELS[u]}</span>
                       </span>
-                      <span className="font-mono-tabular text-[10px] text-[#637184]">{idx + 1}</span>
+                      <span className="flex items-center gap-1.5">
+                        <span
+                          className="h-2 w-2 rounded-full"
+                          style={{ backgroundColor: palette.accent }}
+                        />
+                        <span className="font-mono-tabular text-[10px] text-[#637184]">{idx + 1}</span>
+                      </span>
                     </Button>
                   );
                 })}
+              </div>
+            </div>
+
+            <Separator className="bg-white/[0.06]" />
+
+            <div>
+              <p className="mb-1.5 px-2 text-[10px] font-semibold uppercase tracking-wider text-[#637184]">
+                Province Scope
+              </p>
+              <div className="px-1">
+                <select
+                  aria-label="Filter by Bicol province"
+                  data-testid="province-select"
+                  value={activeProvince}
+                  onChange={(e) => setActiveProvince(e.target.value)}
+                  className="h-8 w-full rounded-md border border-white/[0.08] bg-[#0B0F14] px-2.5 text-xs text-[#F3F6FA] outline-none focus:border-amber-500"
+                >
+                  {PROVINCE_FILTERS.map((prov) => (
+                    <option key={prov} value={prov}>
+                      {prov === 'All' ? 'All 6 Bicol Provinces (140)' : prov}
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
 
@@ -361,7 +446,7 @@ export function CommandDashboard({ initialRun, initialGeoJson }: CommandDashboar
             <nav aria-label="Breadcrumb" className="hidden items-center gap-1.5 text-xs sm:flex">
               <span className="text-[#637184]">Rawi</span>
               <ChevronRight className="h-3.5 w-3.5 text-[#637184]" />
-              <span className="text-[#9AA7B8]">Utility Risk</span>
+              <span className="text-[#9AA7B8]">Region V · Bicol</span>
               <ChevronRight className="h-3.5 w-3.5 text-[#637184]" />
               <span className="font-medium text-[#F3F6FA]">
                 {activeView === 'table' ? 'Dashboard' : 'Field Map'}
@@ -369,9 +454,29 @@ export function CommandDashboard({ initialRun, initialGeoJson }: CommandDashboar
             </nav>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2">
+            {/* Compact Map / Table Switcher in Header */}
+            <Tabs value={activeView} onValueChange={(v) => setActiveView(v as ActiveView)}>
+              <TabsList className="h-8 border border-white/[0.08] bg-[#11161D] p-0.5">
+                <TabsTrigger
+                  value="map"
+                  className="h-7 gap-1 px-2.5 text-[11px] data-[state=active]:bg-white/[0.12] data-[state=active]:text-[#F3F6FA]"
+                >
+                  <MapIcon className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Map View</span>
+                </TabsTrigger>
+                <TabsTrigger
+                  value="table"
+                  className="h-7 gap-1 px-2.5 text-[11px] data-[state=active]:bg-white/[0.12] data-[state=active]:text-[#F3F6FA]"
+                >
+                  <TableIcon className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Table View</span>
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
+
             {/* Forecast Horizon Selector */}
-            <div className="hidden items-center gap-0.5 rounded-lg border border-white/[0.08] bg-[#11161D] p-0.5 md:flex">
+            <div className="hidden items-center gap-0.5 rounded-lg border border-white/[0.08] bg-[#11161D] p-0.5 lg:flex">
               {FORECAST_HORIZONS.map((h) => {
                 const active = horizonHours === h.hours;
                 return (
@@ -444,7 +549,7 @@ export function CommandDashboard({ initialRun, initialGeoJson }: CommandDashboar
                 <Card className="border-white/[0.08] bg-[#11161D] text-[#F3F6FA] shadow-none">
                   <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
                     <CardDescription className="text-xs font-medium text-[#9AA7B8]">
-                      Monitored Barangays
+                      Monitored Bicol Zones
                     </CardDescription>
                     <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-500/10 text-amber-400">
                       <ShieldAlert className="h-3.5 w-3.5" />
@@ -452,7 +557,9 @@ export function CommandDashboard({ initialRun, initialGeoJson }: CommandDashboar
                   </CardHeader>
                   <CardContent>
                     <div className="font-mono-tabular text-2xl font-semibold">{run.zones.length}</div>
-                    <p className="mt-1 text-[11px] text-[#637184]">Naga City active zones</p>
+                    <p className="mt-1 text-[11px] text-[#637184]">
+                      6 provinces · 113 towns &amp; 27 Naga brgys
+                    </p>
                   </CardContent>
                 </Card>
 
@@ -488,7 +595,7 @@ export function CommandDashboard({ initialRun, initialGeoJson }: CommandDashboar
                     <div className="font-mono-tabular text-2xl font-semibold">
                       {Math.round(run.weatherSummary.windGustKmh)} km/h
                     </div>
-                    <p className="mt-1 text-[11px] text-[#637184]">Surface gust telemetry</p>
+                    <p className="mt-1 text-[11px] text-[#637184]">Regional peak gust telemetry</p>
                   </CardContent>
                 </Card>
 
@@ -514,30 +621,30 @@ export function CommandDashboard({ initialRun, initialGeoJson }: CommandDashboar
               <Tabs value={activeView} onValueChange={(v) => setActiveView(v as ActiveView)}>
                 <TabsList className="border border-white/[0.08] bg-[#11161D]">
                   <TabsTrigger
-                    value="table"
-                    className="gap-1.5 text-xs data-[state=active]:bg-white/[0.1] data-[state=active]:text-[#F3F6FA]"
-                  >
-                    <TableIcon className="h-3.5 w-3.5" />
-                    Table View
-                  </TabsTrigger>
-                  <TabsTrigger
                     value="map"
                     className="gap-1.5 text-xs data-[state=active]:bg-white/[0.1] data-[state=active]:text-[#F3F6FA]"
                   >
                     <MapIcon className="h-3.5 w-3.5" />
                     Map View
                   </TabsTrigger>
+                  <TabsTrigger
+                    value="table"
+                    className="gap-1.5 text-xs data-[state=active]:bg-white/[0.1] data-[state=active]:text-[#F3F6FA]"
+                  >
+                    <TableIcon className="h-3.5 w-3.5" />
+                    Table View
+                  </TabsTrigger>
                 </TabsList>
               </Tabs>
 
-              {/* Barangay Utility Risk Table Card */}
+              {/* Bicol Utility Risk Table Card */}
               <Card className="border-white/[0.08] bg-[#11161D] text-[#F3F6FA] shadow-none">
                 <CardHeader className="border-b border-white/[0.08] pb-4">
                   <CardTitle className="text-sm font-semibold">
-                    Utility Risk &amp; Exposure Management
+                    Bicol Region Utility Risk &amp; Exposure Matrix
                   </CardTitle>
                   <CardDescription className="text-xs text-[#9AA7B8]">
-                    Monitor barangay-level power, water, and connectivity disruption risk across Naga City.
+                    Monitor municipality and barangay-level power, water, and connectivity disruption risk across Region V.
                   </CardDescription>
 
                   {/* Search & Filter Toolbar */}
@@ -548,7 +655,7 @@ export function CommandDashboard({ initialRun, initialGeoJson }: CommandDashboar
                         type="text"
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder="Search by barangay or feeder group..."
+                        placeholder="Search by municipality, barangay, province, or coop..."
                         className="h-9 border-white/[0.08] bg-[#0B0F14] pl-9 text-xs text-[#F3F6FA] placeholder:text-[#637184] focus-visible:ring-amber-500/40"
                       />
                     </div>
@@ -575,7 +682,7 @@ export function CommandDashboard({ initialRun, initialGeoJson }: CommandDashboar
                     <TableHeader>
                       <TableRow className="border-white/[0.08] hover:bg-transparent">
                         <TableHead className="px-5 text-[11px] font-medium text-[#637184]">Status</TableHead>
-                        <TableHead className="px-5 text-[11px] font-medium text-[#637184]">Barangay</TableHead>
+                        <TableHead className="px-5 text-[11px] font-medium text-[#637184]">Area / Province</TableHead>
                         <TableHead className="px-5 text-[11px] font-medium text-[#637184]">Power</TableHead>
                         <TableHead className="px-5 text-[11px] font-medium text-[#637184]">Water</TableHead>
                         <TableHead className="px-5 text-[11px] font-medium text-[#637184]">Internet</TableHead>
@@ -588,6 +695,7 @@ export function CommandDashboard({ initialRun, initialGeoJson }: CommandDashboar
                         const tier = z.projected.activeTier;
                         const t = TIER_COLORS[tier];
                         const selected = z.slug === selectedSlug;
+                        const activeHex = getUtilityScoreColor(activeUtility, z.projected.activeScore);
                         return (
                           <TableRow
                             key={z.slug}
@@ -613,25 +721,29 @@ export function CommandDashboard({ initialRun, initialGeoJson }: CommandDashboar
                               </Badge>
                             </TableCell>
                             <TableCell className="px-5 py-3.5">
-                              <p className="font-medium text-[#F3F6FA]">Brgy. {z.name}</p>
+                              <p className="font-medium text-[#F3F6FA]">
+                                {z.zoneKind === 'barangay' ? `Brgy. ${z.name}` : z.name}
+                              </p>
                               <p className="font-mono-tabular text-[11px] text-[#637184]">
-                                Feeder {z.feederGroup}
+                                {z.province ?? 'Camarines Sur'} · {z.electricCoop ?? z.feederGroup}
                               </p>
                             </TableCell>
-                            <TableCell className="font-mono-tabular px-5 py-3.5 text-[#CBD5E1]">
+                            <TableCell className="font-mono-tabular px-5 py-3.5 text-amber-300">
                               {z.projected.power}
                             </TableCell>
-                            <TableCell className="font-mono-tabular px-5 py-3.5 text-[#CBD5E1]">
+                            <TableCell className="font-mono-tabular px-5 py-3.5 text-sky-300">
                               {z.projected.water}
                             </TableCell>
-                            <TableCell className="font-mono-tabular px-5 py-3.5 text-[#CBD5E1]">
+                            <TableCell className="font-mono-tabular px-5 py-3.5 text-violet-300">
                               {z.projected.internet}
                             </TableCell>
-                            <TableCell
-                              className="font-mono-tabular px-5 py-3.5 font-semibold"
-                              style={{ color: t.text }}
-                            >
-                              {z.projected.activeScore}
+                            <TableCell className="font-mono-tabular px-5 py-3.5 font-semibold">
+                              <span
+                                className="inline-block rounded px-1.5 py-0.5 text-xs text-[#F8FAFC]"
+                                style={{ backgroundColor: activeHex }}
+                              >
+                                {z.projected.activeScore}
+                              </span>
                             </TableCell>
                             <TableCell className="px-5 py-3.5 text-[#9AA7B8]">
                               {z.topDrivers[0]?.factor ?? '—'}
@@ -642,7 +754,7 @@ export function CommandDashboard({ initialRun, initialGeoJson }: CommandDashboar
                       {filteredZones.length === 0 && (
                         <TableRow className="hover:bg-transparent">
                           <TableCell colSpan={7} className="px-5 py-8 text-center text-xs text-[#637184]">
-                            No barangays match the current search or severity filter.
+                            No zones match the current search or filter.
                           </TableCell>
                         </TableRow>
                       )}
@@ -653,7 +765,7 @@ export function CommandDashboard({ initialRun, initialGeoJson }: CommandDashboar
                   <div className="flex items-center justify-between border-t border-white/[0.08] px-5 py-3 text-xs text-[#9AA7B8]">
                     <span className="font-mono-tabular text-[11px]">
                       {filteredZones.length === 0
-                        ? '0 barangays'
+                        ? '0 zones'
                         : `Showing ${(safePage - 1) * PAGE_SIZE + 1}–${Math.min(
                             safePage * PAGE_SIZE,
                             filteredZones.length
@@ -693,45 +805,91 @@ export function CommandDashboard({ initialRun, initialGeoJson }: CommandDashboar
           </div>
         ) : (
           <div className="relative flex-1 overflow-hidden">
-            {/* Floating View Switcher on Map */}
-            <div className="fixed left-4 top-16 z-20 sm:left-auto sm:right-4">
-              <Tabs value={activeView} onValueChange={(v) => setActiveView(v as ActiveView)}>
-                <TabsList className="border border-white/[0.08] bg-[#11161D]/90 backdrop-blur-md">
-                  <TabsTrigger
-                    value="table"
-                    className="gap-1.5 text-xs data-[state=active]:bg-white/[0.12] data-[state=active]:text-[#F3F6FA]"
-                  >
-                    <TableIcon className="h-3.5 w-3.5" />
-                    Table View
-                  </TabsTrigger>
-                  <TabsTrigger
-                    value="map"
-                    className="gap-1.5 text-xs data-[state=active]:bg-white/[0.12] data-[state=active]:text-[#F3F6FA]"
-                  >
-                    <MapIcon className="h-3.5 w-3.5" />
-                    Map View
-                  </TabsTrigger>
-                </TabsList>
-              </Tabs>
-            </div>
+            {/* Floating Top Hotspots Toggle on Map */}
+            {!selectedZone && (
+              <div className="absolute right-4 top-14 z-20 sm:top-4">
+                <button
+                  type="button"
+                  data-testid="toggle-hotspots-rail"
+                  onClick={() => setShowHotspotsRail((v) => !v)}
+                  className="glass-panel flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium text-[#CBD5E1] transition-colors hover:bg-white/[0.1] hover:text-[#F8FAFC]"
+                >
+                  <ListFilter className="h-3.5 w-3.5 text-amber-400" />
+                  <span>Top Hotspots ({topHotspots.length})</span>
+                </button>
+              </div>
+            )}
+
+            {/* Collapsible Top Hotspots Quick-Jump Rail */}
+            {showHotspotsRail && !selectedZone && (
+              <div
+                data-testid="hotspots-rail"
+                className="glass-panel absolute right-4 top-24 z-20 w-[280px] rounded-xl p-3 shadow-2xl sm:top-14"
+              >
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[#9AA7B8]">
+                    Top {UTILITY_LABELS[activeUtility]} Hotspots
+                  </span>
+                  <span className="font-mono-tabular text-[10px] text-[#637184]">
+                    {activeProvince === 'All' ? 'Bicol' : activeProvince}
+                  </span>
+                </div>
+                <div className="space-y-1">
+                  {topHotspots.map((z) => {
+                    const color = getUtilityScoreColor(activeUtility, z.projected.activeScore);
+                    return (
+                      <button
+                        key={z.slug}
+                        type="button"
+                        data-testid={`quick-jump-${z.slug}`}
+                        onClick={() => handleZoomToDetail(z.slug)}
+                        className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-white/[0.06]"
+                      >
+                        <div className="min-w-0 pr-2">
+                          <p className="truncate font-medium text-[#F3F6FA]">
+                            {z.zoneKind === 'barangay' ? `Brgy. ${z.name}` : z.name}
+                          </p>
+                          <p className="truncate font-mono-tabular text-[10px] text-[#637184]">
+                            {z.province} · {z.electricCoop}
+                          </p>
+                        </div>
+                        <span
+                          className="font-mono-tabular shrink-0 rounded px-1.5 py-0.5 text-[11px] font-semibold text-[#F8FAFC]"
+                          style={{ backgroundColor: color }}
+                        >
+                          {z.projected.activeScore}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <MapCanvas
               geojson={geojson}
+              provincesGeoJson={provincesGeoJson}
               zones={run.zones}
               activeUtility={activeUtility}
               horizonHours={horizonHours}
               selectedSlug={selectedSlug}
+              activeProvince={activeProvince}
+              zoomFocusNonce={zoomFocusNonce}
+              onSelectProvince={setActiveProvince}
               onSelectZone={(slug) => setSelectedSlug(slug)}
             />
           </div>
         )}
       </div>
 
-      {/* Right / Bottom Contextual Barangay Inspector Drawer */}
+      {/* Right / Bottom Contextual Zone Inspector Drawer */}
       <InspectorDrawer
         run={run}
         zone={selectedZone}
+        feature={selectedFeature}
+        activeUtility={activeUtility}
         horizonHours={horizonHours}
+        onZoomToDetail={handleZoomToDetail}
         onClose={() => setSelectedSlug(null)}
       />
     </div>

@@ -20,9 +20,18 @@ export const ScenarioSlugSchema = z.enum([
 ]);
 export type ScenarioSlug = z.infer<typeof ScenarioSlugSchema>;
 
+export const ZoneKindSchema = z.enum(['barangay', 'municipality', 'city']);
+export type ZoneKind = z.infer<typeof ZoneKindSchema>;
+
 export const ZoneProfileSchema = z.object({
   slug: z.string(),
   name: z.string(),
+  province: z.string().optional(),
+  municipality: z.string().optional(),
+  zoneKind: ZoneKindSchema.optional(),
+  electricCoop: z.string().optional(),
+  waterDistrict: z.string().optional(),
+  coastalExposure: z.number().min(0).max(1).optional(),
   feederGroup: z.string(),
   elevationMeanM: z.number(),
   floodSusceptibility: z.number().int().min(1).max(5),
@@ -62,6 +71,12 @@ export const ZoneRiskSnapshotSchema = z.object({
   zoneId: z.string(),
   slug: z.string(),
   name: z.string(),
+  province: z.string().optional(),
+  municipality: z.string().optional(),
+  zoneKind: ZoneKindSchema.optional(),
+  electricCoop: z.string().optional(),
+  waterDistrict: z.string().optional(),
+  centroid: z.tuple([z.number(), z.number()]).optional(),
   feederGroup: z.string(),
   scores: z.object({
     composite: z.number().int().min(0).max(100),

@@ -1,46 +1,72 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Compass, Eye, Layers, RotateCcw, ZoomIn } from 'lucide-react';
 import type { UtilityType, ZoneRiskSnapshot } from '@usp/core';
-import { getScoreColor, scaleScoreForHorizon, type ForecastHorizonHours } from '@/lib/theme';
+import {
+  getMapboxFillExpression,
+  getUtilityScoreColor,
+  scaleScoreForHorizon,
+  UTILITY_PALETTES,
+  type ForecastHorizonHours,
+} from '@/lib/theme';
+import {
+  buildAllMicroSectors,
+  buildBicolInfrastructure,
+  buildMicroSectorsForFeature,
+  type GeoFeature,
+  type GeoFeatureCollection,
+  type MicroSectorFeature,
+} from '@/lib/microGrid';
 
-export interface GeoFeature {
-  type: 'Feature';
-  id: string;
-  properties: {
-    slug: string;
-    name: string;
-    centroid: [number, number];
-  };
-  geometry: {
-    type: 'MultiPolygon';
-    coordinates: number[][][][];
-  };
-}
-
-export interface GeoFeatureCollection {
-  type: 'FeatureCollection';
-  features: GeoFeature[];
-}
+export type { GeoFeature, GeoFeatureCollection };
 
 interface MapCanvasProps {
   geojson: GeoFeatureCollection | null;
+  provincesGeoJson?: GeoFeatureCollection | null;
   zones: ZoneRiskSnapshot[];
   activeUtility: UtilityType;
   horizonHours?: ForecastHorizonHours;
   selectedSlug: string | null;
+  activeProvince: string;
+  zoomFocusNonce?: number;
+  onSelectProvince: (province: string) => void;
   onSelectZone: (slug: string) => void;
 }
 
-const NAGA_CENTER: [number, number] = [123.225, 13.635];
+export const BICOL_REGION_OPTIONS = [
+  { id: 'All', label: 'All Bicol', center: [123.42, 13.38] as [number, number], zoom: 7.9, pitch: 0 },
+  { id: 'Camarines Norte', label: 'Cam. Norte', center: [122.78, 14.12] as [number, number], zoom: 9.7, pitch: 12 },
+  { id: 'Camarines Sur', label: 'Cam. Sur', center: [123.32, 13.62] as [number, number], zoom: 9.4, pitch: 12 },
+  { id: 'Naga City', label: 'Naga (27 Brgy)', center: [123.225, 13.635] as [number, number], zoom: 12.4, pitch: 24 },
+  { id: 'Albay', label: 'Albay', center: [123.62, 13.18] as [number, number], zoom: 9.8, pitch: 14 },
+  { id: 'Sorsogon', label: 'Sorsogon', center: [123.95, 12.82] as [number, number], zoom: 9.8, pitch: 14 },
+  { id: 'Catanduanes', label: 'Catanduanes', center: [124.24, 13.78] as [number, number], zoom: 10.0, pitch: 18 },
+  { id: 'Masbate', label: 'Masbate', center: [123.58, 12.22] as [number, number], zoom: 9.4, pitch: 12 },
+] as const;
 
-function projectGeoToSvg(geojson: GeoFeatureCollection) {
+interface HoveredInfo {
+  title: string;
+  subtitle: string;
+  score: number;
+  power?: number;
+  water?: number;
+  internet?: number;
+  accent: string;
+}
+
+function getBoundsForFeatures(features: GeoFeature[]): {
+  minLon: number;
+  maxLon: number;
+  minLat: number;
+  maxLat: number;
+} {
   let minLon = Infinity;
   let maxLon = -Infinity;
   let minLat = Infinity;
   let maxLat = -Infinity;
 
-  for (const f of geojson.features) {
+  for (const f of features) {
     for (const poly of f.geometry.coordinates) {
       for (const ring of poly) {
         for (const pt of ring) {
@@ -54,47 +80,33 @@ function projectGeoToSvg(geojson: GeoFeatureCollection) {
       }
     }
   }
+  return { minLon, maxLon, minLat, maxLat };
+}
 
-  const width = 1000;
-  const height = 720;
-  const pad = 64;
-  const lonSpan = maxLon - minLon || 0.1;
-  const latSpan = maxLat - minLat || 0.1;
-  const scale = Math.min((width - pad * 2) / lonSpan, (height - pad * 2) / latSpan);
-  const offsetX = (width - lonSpan * scale) / 2;
-  const offsetY = (height - latSpan * scale) / 2;
-
-  const project = (lon: number, lat: number): [number, number] => [
-    offsetX + (lon - minLon) * scale,
-    height - (offsetY + (lat - minLat) * scale),
-  ];
-
-  return geojson.features.map((f) => {
-    const d = f.geometry.coordinates
-      .map((poly) =>
-        poly
-          .map((ring) =>
-            ring
-              .map((pt, idx) => {
-                const [x, y] = project(pt[0] ?? 0, pt[1] ?? 0);
-                return `${idx === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
-              })
-              .join(' ') + ' Z'
-          )
-          .join(' ')
-      )
-      .join(' ');
-    const [cx, cy] = project(f.properties.centroid[0], f.properties.centroid[1]);
-    return { slug: f.properties.slug, name: f.properties.name, d, cx, cy };
-  });
+function projectRingToPath(
+  ring: number[][],
+  project: (lon: number, lat: number) => [number, number]
+): string {
+  return (
+    ring
+      .map((pt, idx) => {
+        const [x, y] = project(pt[0] ?? 0, pt[1] ?? 0);
+        return `${idx === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
+      })
+      .join(' ') + ' Z'
+  );
 }
 
 export function MapCanvas({
   geojson,
+  provincesGeoJson,
   zones,
   activeUtility,
   horizonHours = 0,
   selectedSlug,
+  activeProvince,
+  zoomFocusNonce = 0,
+  onSelectProvince,
   onSelectZone,
 }: MapCanvasProps) {
   const mapboxToken = process.env.NEXT_PUBLIC_MAPBOX_TOKEN?.trim() ?? '';
@@ -103,14 +115,33 @@ export function MapCanvas({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<import('mapbox-gl').Map | null>(null);
   const [mapReady, setMapReady] = useState(false);
-  const [hoveredSlug, setHoveredSlug] = useState<string | null>(null);
+  const [currentZoom, setCurrentZoom] = useState(7.9);
+  const [hoveredInfo, setHoveredInfo] = useState<HoveredInfo | null>(null);
   const [webglFailed, setWebglFailed] = useState(false);
+
+  const [showMicroGrid, setShowMicroGrid] = useState(true);
+  const [showInfrastructure, setShowInfrastructure] = useState(true);
+
+  const onSelectZoneRef = useRef(onSelectZone);
+  onSelectZoneRef.current = onSelectZone;
+  const activeUtilityRef = useRef(activeUtility);
+  activeUtilityRef.current = activeUtility;
 
   const scoreBySlug = useMemo(() => {
     const map = new Map<string, ZoneRiskSnapshot>();
     for (const z of zones) map.set(z.slug, z);
     return map;
   }, [zones]);
+
+  const microSectors = useMemo(() => {
+    if (!geojson) return null;
+    return buildAllMicroSectors(geojson, scoreBySlug, activeUtility, horizonHours);
+  }, [geojson, scoreBySlug, activeUtility, horizonHours]);
+
+  const infrastructure = useMemo(() => {
+    if (!geojson) return null;
+    return buildBicolInfrastructure(geojson, scoreBySlug, activeUtility, horizonHours);
+  }, [geojson, scoreBySlug, activeUtility, horizonHours]);
 
   // Initialize Mapbox GL JS once when token is present
   useEffect(() => {
@@ -127,8 +158,8 @@ export function MapCanvas({
         const map = new mapboxgl.Map({
           container: containerRef.current,
           style: 'mapbox://styles/mapbox/dark-v11',
-          center: NAGA_CENTER,
-          zoom: 12.1,
+          center: BICOL_REGION_OPTIONS[0].center,
+          zoom: BICOL_REGION_OPTIONS[0].zoom,
           pitch: 0,
           attributionControl: true,
           fadeDuration: reducedMotion ? 0 : 250,
@@ -139,33 +170,36 @@ export function MapCanvas({
           'bottom-right'
         );
 
+        map.on('zoom', () => {
+          setCurrentZoom(Number(map.getZoom().toFixed(2)));
+        });
+
         map.on('load', () => {
           if (disposed) return;
 
           const layers = map.getStyle().layers ?? [];
           const firstSymbolId = layers.find((l) => l.type === 'symbol')?.id;
 
-          // Custom-tune dark-v11 basemap hierarchy: mute clutter, sharpen waterways & halos
           for (const layer of layers) {
             try {
               if (layer.id.includes('road') || layer.id.includes('tunnel') || layer.id.includes('bridge')) {
                 if (layer.type === 'line') {
-                  map.setPaintProperty(layer.id, 'line-opacity', 0.28);
+                  map.setPaintProperty(layer.id, 'line-opacity', 0.34);
                 }
               } else if (layer.id.includes('landuse') || layer.id.includes('building')) {
                 if (layer.type === 'fill') {
-                  map.setPaintProperty(layer.id, 'fill-opacity', 0.22);
+                  map.setPaintProperty(layer.id, 'fill-opacity', 0.24);
                 }
               } else if (layer.id === 'water' || layer.id.includes('waterway')) {
                 if (layer.type === 'fill') {
-                  map.setPaintProperty(layer.id, 'fill-color', '#0D1B2A');
+                  map.setPaintProperty(layer.id, 'fill-color', '#091523');
                 } else if (layer.type === 'line') {
-                  map.setPaintProperty(layer.id, 'line-color', '#16324F');
+                  map.setPaintProperty(layer.id, 'line-color', '#1A3A5C');
                   map.setPaintProperty(layer.id, 'line-opacity', 0.85);
                 }
               } else if (layer.type === 'symbol') {
                 map.setPaintProperty(layer.id, 'text-halo-color', '#0B0F14');
-                map.setPaintProperty(layer.id, 'text-halo-width', 1.5);
+                map.setPaintProperty(layer.id, 'text-halo-width', 1.6);
                 map.setPaintProperty(layer.id, 'text-halo-blur', 0.5);
               }
             } catch {
@@ -173,41 +207,88 @@ export function MapCanvas({
             }
           }
 
-          map.addSource('naga-zones', {
+          map.addSource('bicol-zones', {
             type: 'geojson',
             data: geojson as unknown as import('mapbox-gl').GeoJSONSourceSpecification['data'],
             promoteId: 'slug',
           });
 
+          if (provincesGeoJson && provincesGeoJson.features.length > 0) {
+            map.addSource('bicol-provinces', {
+              type: 'geojson',
+              data: provincesGeoJson as unknown as import('mapbox-gl').GeoJSONSourceSpecification['data'],
+            });
+          }
+
+          map.addSource('micro-sectors', {
+            type: 'geojson',
+            data: { type: 'FeatureCollection', features: [] },
+          });
+
+          map.addSource('infra-lines', {
+            type: 'geojson',
+            data: { type: 'FeatureCollection', features: [] },
+          });
+
+          map.addSource('infra-nodes', {
+            type: 'geojson',
+            data: { type: 'FeatureCollection', features: [] },
+          });
+
+          // 1. Primary Zone Choropleth (fades gently at high zoom so micro-sectors shine)
           map.addLayer(
             {
               id: 'zones-fill',
               type: 'fill',
-              source: 'naga-zones',
+              source: 'bicol-zones',
               paint: {
-                'fill-color': [
+                'fill-color': getMapboxFillExpression(activeUtilityRef.current) as import('mapbox-gl').ExpressionSpecification,
+                'fill-opacity': [
                   'interpolate',
                   ['linear'],
-                  ['coalesce', ['feature-state', 'score'], 0],
-                  0,
-                  '#1E6B5C',
-                  25,
-                  '#B45309',
-                  50,
-                  '#C2410C',
-                  75,
-                  '#B91C1C',
+                  ['zoom'],
+                  8.5,
+                  [
+                    'case',
+                    ['boolean', ['feature-state', 'selected'], false],
+                    0.72,
+                    ['boolean', ['feature-state', 'hover'], false],
+                    0.64,
+                    0.50,
+                  ],
+                  12.4,
+                  [
+                    'case',
+                    ['boolean', ['feature-state', 'selected'], false],
+                    0.22,
+                    0.16,
+                  ],
                 ],
+                'fill-color-transition': { duration: reducedMotion ? 0 : 400 },
+              },
+            },
+            firstSymbolId
+          );
+
+          // 2. Intra-Area Micro-Sectors (reveals neighborhood variance as user zooms in)
+          map.addLayer(
+            {
+              id: 'micro-sectors-fill',
+              type: 'fill',
+              source: 'micro-sectors',
+              paint: {
+                'fill-color': ['get', 'fillColor'],
                 'fill-opacity': [
-                  'case',
-                  ['boolean', ['feature-state', 'selected'], false],
-                  0.56,
-                  ['boolean', ['feature-state', 'hover'], false],
-                  0.5,
-                  0.38,
+                  'interpolate',
+                  ['linear'],
+                  ['zoom'],
+                  9.4,
+                  0,
+                  10.8,
+                  0.68,
+                  13.5,
+                  0.78,
                 ],
-                'fill-color-transition': { duration: reducedMotion ? 0 : 450 },
-                'fill-opacity-transition': { duration: reducedMotion ? 0 : 200 },
               },
             },
             firstSymbolId
@@ -215,56 +296,209 @@ export function MapCanvas({
 
           map.addLayer(
             {
+              id: 'micro-sectors-outline',
+              type: 'line',
+              source: 'micro-sectors',
+              paint: {
+                'line-color': 'rgba(11, 15, 20, 0.55)',
+                'line-width': ['interpolate', ['linear'], ['zoom'], 10, 0.3, 13.5, 1.0],
+                'line-opacity': ['interpolate', ['linear'], ['zoom'], 9.6, 0, 11.0, 0.75],
+              },
+            },
+            firstSymbolId
+          );
+
+          // 3. Zone Boundaries & Province Boundaries
+          map.addLayer(
+            {
               id: 'zones-outline',
               type: 'line',
-              source: 'naga-zones',
+              source: 'bicol-zones',
               paint: {
                 'line-color': [
                   'case',
                   ['boolean', ['feature-state', 'selected'], false],
-                  '#F3F6FA',
+                  '#F8FAFC',
                   ['boolean', ['feature-state', 'hover'], false],
                   '#CBD5E1',
-                  'rgba(255,255,255,0.14)',
+                  'rgba(255,255,255,0.16)',
                 ],
                 'line-width': [
                   'case',
                   ['boolean', ['feature-state', 'selected'], false],
-                  2,
+                  2.4,
                   ['boolean', ['feature-state', 'hover'], false],
                   1.6,
-                  1,
+                  0.8,
                 ],
               },
             },
             firstSymbolId
           );
 
+          if (map.getSource('bicol-provinces')) {
+            map.addLayer(
+              {
+                id: 'provinces-outline',
+                type: 'line',
+                source: 'bicol-provinces',
+                paint: {
+                  'line-color': 'rgba(226, 232, 240, 0.35)',
+                  'line-width': ['interpolate', ['linear'], ['zoom'], 7.5, 1.4, 11, 2.2],
+                  'line-dasharray': [4, 2],
+                },
+              },
+              firstSymbolId
+            );
+          }
+
+          // 4. Utility Infrastructure Corridors & Nodes (Distinct per-utility colors)
+          map.addLayer(
+            {
+              id: 'infra-lines-layer',
+              type: 'line',
+              source: 'infra-lines',
+              paint: {
+                'line-color': [
+                  'match',
+                  ['get', 'utility'],
+                  'power',
+                  '#F59E0B',
+                  'water',
+                  '#06B6D4',
+                  'internet',
+                  '#A855F7',
+                  '#E2E8F0',
+                ],
+                'line-width': ['interpolate', ['linear'], ['zoom'], 7.5, 1.4, 12, 2.6],
+                'line-opacity': 0.8,
+                'line-dasharray': [2, 1.5],
+              },
+            },
+            firstSymbolId
+          );
+
+          map.addLayer({
+            id: 'infra-nodes-layer',
+            type: 'circle',
+            source: 'infra-nodes',
+            paint: {
+              'circle-radius': [
+                'interpolate',
+                ['linear'],
+                ['zoom'],
+                8,
+                2.5,
+                11,
+                4.5,
+                13.5,
+                6.5,
+              ],
+              'circle-color': [
+                'match',
+                ['get', 'utility'],
+                'power',
+                '#FBBF24',
+                'water',
+                '#22D3EE',
+                'internet',
+                '#C084FC',
+                '#F8FAFC',
+              ],
+              'circle-stroke-color': '#0B0F14',
+              'circle-stroke-width': 1.5,
+              'circle-opacity': ['interpolate', ['linear'], ['zoom'], 8.2, 0.35, 10.2, 0.95],
+              'circle-stroke-opacity': ['interpolate', ['linear'], ['zoom'], 8.2, 0.35, 10.2, 0.95],
+            },
+          });
+
+          // Interactive hover for Infrastructure Nodes > Micro-Sectors > Zones
           let currentHover: string | null = null;
+
+          map.on('mousemove', 'infra-nodes-layer', (e) => {
+            const props = (e.features?.[0] as { properties?: { name?: string; kind?: string; utility?: UtilityType; riskScore?: number } } | undefined)?.properties;
+            if (!props?.name) return;
+            map.getCanvas().style.cursor = 'pointer';
+            const u = props.utility ?? 'composite';
+            setHoveredInfo({
+              title: props.name,
+              subtitle: props.kind ?? 'Utility Asset',
+              score: Number(props.riskScore ?? 0),
+              accent: UTILITY_PALETTES[u]?.accent ?? '#F3F6FA',
+            });
+          });
+
+          map.on('mousemove', 'micro-sectors-fill', (e) => {
+            if (map.getZoom() < 10.2) return;
+            const nodeHits = map.queryRenderedFeatures(e.point, { layers: ['infra-nodes-layer'] });
+            if (nodeHits.length > 0) return;
+            const props = (e.features?.[0] as {
+              properties?: {
+                parentSlug?: string;
+                parentName?: string;
+                sectorLabel?: string;
+                activeScore?: number;
+                power?: number;
+                water?: number;
+                internet?: number;
+              };
+            } | undefined)?.properties;
+            if (!props?.parentName) return;
+            map.getCanvas().style.cursor = 'pointer';
+            setHoveredInfo({
+              title: `${props.parentName} · ${props.sectorLabel}`,
+              subtitle: `P:${props.power}  W:${props.water}  I:${props.internet}`,
+              score: Number(props.activeScore ?? 0),
+              power: Number(props.power ?? 0),
+              water: Number(props.water ?? 0),
+              internet: Number(props.internet ?? 0),
+              accent: UTILITY_PALETTES[activeUtilityRef.current].accent,
+            });
+          });
+
           map.on('mousemove', 'zones-fill', (e) => {
-            const slug = (e.features?.[0] as { properties?: { slug?: string } } | undefined)?.properties?.slug;
+            const props = (e.features?.[0] as {
+              properties?: { slug?: string; name?: string; province?: string; municipality?: string };
+            } | undefined)?.properties;
+            const slug = props?.slug;
             if (!slug) return;
             map.getCanvas().style.cursor = 'pointer';
             if (currentHover && currentHover !== slug) {
-              map.setFeatureState({ source: 'naga-zones', id: currentHover }, { hover: false });
+              map.setFeatureState({ source: 'bicol-zones', id: currentHover }, { hover: false });
             }
             currentHover = slug;
-            map.setFeatureState({ source: 'naga-zones', id: slug }, { hover: true });
-            setHoveredSlug(slug);
+            map.setFeatureState({ source: 'bicol-zones', id: slug }, { hover: true });
+
+            if (map.getZoom() < 10.2) {
+              const z = scoreBySlug.get(slug);
+              if (z) {
+                setHoveredInfo({
+                  title: props?.name ?? z.name,
+                  subtitle: `${props?.province ?? z.province ?? 'Bicol'} · ${z.electricCoop ?? z.feederGroup}`,
+                  score: z.scores[activeUtilityRef.current],
+                  accent: UTILITY_PALETTES[activeUtilityRef.current].accent,
+                });
+              }
+            }
           });
 
           map.on('mouseleave', 'zones-fill', () => {
             map.getCanvas().style.cursor = '';
             if (currentHover) {
-              map.setFeatureState({ source: 'naga-zones', id: currentHover }, { hover: false });
+              map.setFeatureState({ source: 'bicol-zones', id: currentHover }, { hover: false });
             }
             currentHover = null;
-            setHoveredSlug(null);
+            setHoveredInfo(null);
+          });
+
+          map.on('click', 'infra-nodes-layer', (e) => {
+            const parentSlug = (e.features?.[0] as { properties?: { parentSlug?: string } } | undefined)?.properties?.parentSlug;
+            if (parentSlug) onSelectZoneRef.current(parentSlug);
           });
 
           map.on('click', 'zones-fill', (e) => {
             const slug = (e.features?.[0] as { properties?: { slug?: string } } | undefined)?.properties?.slug;
-            if (slug) onSelectZone(slug);
+            if (slug) onSelectZoneRef.current(slug);
           });
 
           mapRef.current = map;
@@ -285,13 +519,20 @@ export function MapCanvas({
       disposed = true;
       mapRef.current?.remove();
       mapRef.current = null;
+      setMapReady(false);
     };
-  }, [hasMapbox, mapboxToken, geojson, onSelectZone]);
+  }, [hasMapbox, mapboxToken, geojson, provincesGeoJson, scoreBySlug]);
 
-  // Sync feature-state scores & selection without re-parsing GeoJSON
+  // Update dynamic per-utility colors, micro-sectors, and infrastructure overlays
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady || !geojson) return;
+
+    map.setPaintProperty(
+      'zones-fill',
+      'fill-color',
+      getMapboxFillExpression(activeUtility) as import('mapbox-gl').ExpressionSpecification
+    );
 
     for (const f of geojson.features) {
       const slug = f.properties.slug;
@@ -299,7 +540,7 @@ export function MapCanvas({
       const baseScore = z ? z.scores[activeUtility] : 0;
       const score = scaleScoreForHorizon(baseScore, horizonHours);
       map.setFeatureState(
-        { source: 'naga-zones', id: slug },
+        { source: 'bicol-zones', id: slug },
         {
           score,
           selected: slug === selectedSlug,
@@ -307,119 +548,411 @@ export function MapCanvas({
       );
     }
 
-    if (selectedSlug) {
-      const feature = geojson.features.find((f) => f.properties.slug === selectedSlug);
-      if (feature) {
-        const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        map.flyTo({
-          center: feature.properties.centroid,
-          zoom: Math.max(map.getZoom(), 12.8),
-          pitch: 28,
-          duration: reducedMotion ? 0 : 900,
-          essential: true,
-          padding: { right: 410, top: 72, bottom: 72, left: 360 },
-        });
+    type GeoData = import('mapbox-gl').GeoJSONSourceSpecification['data'];
+    const microSource = map.getSource('micro-sectors') as import('mapbox-gl').GeoJSONSource | undefined;
+    if (microSource && microSectors) {
+      microSource.setData(
+        (showMicroGrid ? microSectors : { type: 'FeatureCollection', features: [] }) as unknown as GeoData
+      );
+    }
+
+    const linesSource = map.getSource('infra-lines') as import('mapbox-gl').GeoJSONSource | undefined;
+    const nodesSource = map.getSource('infra-nodes') as import('mapbox-gl').GeoJSONSource | undefined;
+    if (linesSource && nodesSource && infrastructure) {
+      linesSource.setData(
+        (showInfrastructure ? infrastructure.lines : { type: 'FeatureCollection', features: [] }) as unknown as GeoData
+      );
+      nodesSource.setData(
+        (showInfrastructure ? infrastructure.nodes : { type: 'FeatureCollection', features: [] }) as unknown as GeoData
+      );
+    }
+  }, [
+    mapReady,
+    geojson,
+    scoreBySlug,
+    activeUtility,
+    horizonHours,
+    selectedSlug,
+    microSectors,
+    infrastructure,
+    showMicroGrid,
+    showInfrastructure,
+  ]);
+
+  // Fly to selected zone (deep zoom into micro-sectors)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady || !geojson || !selectedSlug) return;
+    const feature = geojson.features.find((f) => f.properties.slug === selectedSlug);
+    if (!feature) return;
+    const isBarangay = feature.properties.zoneKind === 'barangay';
+    const targetZoom = zoomFocusNonce > 0 ? (isBarangay ? 14.0 : 12.2) : isBarangay ? 13.2 : 11.4;
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    map.flyTo({
+      center: feature.properties.centroid,
+      zoom: Math.max(map.getZoom(), targetZoom),
+      pitch: 28,
+      duration: reducedMotion ? 0 : 900,
+      essential: true,
+      padding: { right: 410, top: 72, bottom: 72, left: 260 },
+    });
+  }, [mapReady, geojson, selectedSlug, zoomFocusNonce]);
+
+  // Fly to province preset when activeProvince changes (from sidebar or pills)
+  const flyToProvince = useCallback((provinceId: string) => {
+    onSelectProvince(provinceId);
+  }, [onSelectProvince]);
+
+  const prevProvinceRef = useRef<string>(activeProvince);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    if (prevProvinceRef.current === activeProvince) return;
+    prevProvinceRef.current = activeProvince;
+    const preset = BICOL_REGION_OPTIONS.find((p) => p.id === activeProvince) ?? BICOL_REGION_OPTIONS[0];
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    map.flyTo({
+      center: preset.center,
+      zoom: preset.zoom,
+      pitch: preset.pitch,
+      duration: reducedMotion ? 0 : 850,
+      essential: true,
+      padding: { top: 64, bottom: 64, left: 40, right: 40 },
+    });
+  }, [mapReady, activeProvince]);
+
+  const activePalette = UTILITY_PALETTES[activeUtility];
+  const zoomTierLabel =
+    currentZoom >= 12.2
+      ? 'Micro-Sector Detail'
+      : currentZoom >= 10.0
+      ? 'Municipal / Barangay'
+      : 'Bicol Regional';
+
+  // SVG Fallback computations (supports province zoom, zone zoom, micro-sectors, and distinct colors)
+  const svgScene = useMemo(() => {
+    if (!geojson) return null;
+
+    let focusFeatures = geojson.features;
+    const selectedFeature = selectedSlug
+      ? geojson.features.find((f) => f.properties.slug === selectedSlug) ?? null
+      : null;
+
+    if (selectedFeature) {
+      focusFeatures = [selectedFeature];
+    } else if (activeProvince === 'Naga City') {
+      focusFeatures = geojson.features.filter((f) => f.properties.municipality === 'Naga City');
+    } else if (activeProvince !== 'All') {
+      focusFeatures = geojson.features.filter((f) => f.properties.province === activeProvince);
+    }
+
+    const bounds = getBoundsForFeatures(focusFeatures.length > 0 ? focusFeatures : geojson.features);
+    const width = 1000;
+    const height = 720;
+    const pad = selectedFeature ? 90 : 54;
+    const lonSpan = bounds.maxLon - bounds.minLon || 0.04;
+    const latSpan = bounds.maxLat - bounds.minLat || 0.04;
+    const scale = Math.min((width - pad * 2) / lonSpan, (height - pad * 2) / latSpan);
+    const offsetX = (width - lonSpan * scale) / 2;
+    const offsetY = (height - latSpan * scale) / 2;
+
+    const project = (lon: number, lat: number): [number, number] => [
+      offsetX + (lon - bounds.minLon) * scale,
+      height - (offsetY + (lat - bounds.minLat) * scale),
+    ];
+
+    const zonePaths = geojson.features.map((f) => {
+      const d = f.geometry.coordinates
+        .map((poly) => poly.map((ring) => projectRingToPath(ring, project)).join(' '))
+        .join(' ');
+      const [cx, cy] = project(f.properties.centroid[0], f.properties.centroid[1]);
+      return {
+        slug: f.properties.slug,
+        name: f.properties.name,
+        province: f.properties.province,
+        d,
+        cx,
+        cy,
+      };
+    });
+
+    const focusedMicroSectors: Array<{
+      sector: MicroSectorFeature;
+      d: string;
+    }> = [];
+    if (showMicroGrid && (selectedFeature || activeProvince !== 'All')) {
+      const targetList = selectedFeature ? [selectedFeature] : focusFeatures.slice(0, 27);
+      for (const f of targetList) {
+        const z = scoreBySlug.get(f.properties.slug);
+        const sectors = buildMicroSectorsForFeature(f, z, activeUtility, horizonHours);
+        for (const s of sectors) {
+          focusedMicroSectors.push({
+            sector: s,
+            d: projectRingToPath(s.geometry.coordinates[0]!, project),
+          });
+        }
       }
     }
-  }, [mapReady, geojson, scoreBySlug, activeUtility, horizonHours, selectedSlug]);
 
-  const svgPaths = useMemo(() => (geojson ? projectGeoToSvg(geojson) : []), [geojson]);
-  const hoveredZone = hoveredSlug ? scoreBySlug.get(hoveredSlug) : null;
+    const svgNodes =
+      showInfrastructure && infrastructure
+        ? infrastructure.nodes.features
+            .filter((n) => !selectedFeature || n.properties.parentSlug === selectedFeature.properties.slug)
+            .map((n) => {
+              const [x, y] = project(n.geometry.coordinates[0]!, n.geometry.coordinates[1]!);
+              return { node: n, x, y };
+            })
+        : [];
 
-  if (!hasMapbox || webglFailed) {
-    return (
-      <div
-        className="relative h-full w-full bg-[#0B0F14] flex items-center justify-center overflow-hidden"
-        data-testid="svg-map-fallback"
-      >
-        <div
-          className="pointer-events-none absolute inset-0 opacity-20"
-          style={{
-            backgroundImage:
-              'radial-gradient(circle at 1px 1px, rgba(148,163,184,0.22) 1px, transparent 0)',
-            backgroundSize: '28px 28px',
-          }}
-        />
-        {!geojson ? (
-          <div className="text-sm text-[#9AA7B8]">Loading Naga City barangay geometry...</div>
-        ) : (
-          <svg
-            viewBox="0 0 1000 720"
-            className="h-full w-full max-h-[92vh] max-w-[1280px] select-none p-4 sm:p-10"
-            role="img"
-            aria-label="Naga City 27 barangays utility risk map"
-          >
-            {svgPaths.map((item) => {
-              const z = scoreBySlug.get(item.slug);
-              const score = z ? z.scores[activeUtility] : 0;
-              const isSelected = item.slug === selectedSlug;
-              const isHover = item.slug === hoveredSlug;
-              const fill = getScoreColor(score);
-              return (
-                <g
-                  key={item.slug}
-                  className="cursor-pointer"
-                  onClick={() => onSelectZone(item.slug)}
-                  onMouseEnter={() => setHoveredSlug(item.slug)}
-                  onMouseLeave={() => setHoveredSlug(null)}
-                  data-testid={`zone-poly-${item.slug}`}
-                >
-                  <path
-                    d={item.d}
-                    fill={fill}
-                    fillOpacity={isSelected ? 0.72 : isHover ? 0.6 : 0.42}
-                    stroke={isSelected ? '#F3F6FA' : isHover ? '#CBD5E1' : 'rgba(255,255,255,0.22)'}
-                    strokeWidth={isSelected ? 2.4 : isHover ? 1.8 : 1}
-                    style={{ transition: 'fill 260ms ease, fill-opacity 150ms ease' }}
-                  />
-                </g>
-              );
-            })}
-            {svgPaths.map((item) => {
-              const isSelected = item.slug === selectedSlug;
-              return (
-                <text
-                  key={`label-${item.slug}`}
-                  x={item.cx}
-                  y={item.cy}
-                  textAnchor="middle"
-                  className="pointer-events-none fill-[#E2E8F0] text-[9px] font-medium opacity-75"
-                  style={{ fontWeight: isSelected ? 700 : 500 }}
-                >
-                  {item.name}
-                </text>
-              );
-            })}
-          </svg>
-        )}
+    return { zonePaths, focusedMicroSectors, svgNodes, isZoomed: Boolean(selectedFeature || activeProvince !== 'All') };
+  }, [geojson, selectedSlug, activeProvince, showMicroGrid, showInfrastructure, infrastructure, scoreBySlug, activeUtility, horizonHours]);
 
-        <div className="glass-panel pointer-events-none absolute bottom-4 right-4 hidden rounded-lg px-3 py-1.5 text-[11px] text-[#9AA7B8] sm:block">
-          SVG Geospatial Mode · Add <span className="font-mono-tabular text-[#F3F6FA]">NEXT_PUBLIC_MAPBOX_TOKEN</span> for Mapbox GL tiles
+  return (
+    <div
+      className="relative h-full w-full overflow-hidden bg-[#0B0F14]"
+      data-testid={!hasMapbox || webglFailed ? 'svg-map-fallback' : 'mapbox-container'}
+    >
+      {/* Top Province & Region Quick-Focus Bar */}
+      <div className="pointer-events-none absolute left-3 right-3 top-3 z-10 flex flex-wrap items-center gap-1.5 sm:left-4 sm:right-40 sm:top-4">
+        <div className="glass-panel pointer-events-auto flex max-w-full items-center gap-1 overflow-x-auto rounded-lg p-1">
+          {BICOL_REGION_OPTIONS.map((opt) => {
+            const active = activeProvince === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                data-testid={`province-pill-${opt.id}`}
+                onClick={() => flyToProvince(opt.id)}
+                className={`shrink-0 rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                  active
+                    ? 'bg-white/[0.15] text-[#F8FAFC]'
+                    : 'text-[#9AA7B8] hover:bg-white/[0.06] hover:text-[#F3F6FA]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+          {(selectedSlug || activeProvince !== 'All') && (
+            <button
+              type="button"
+              onClick={() => flyToProvince('All')}
+              title="Reset to full Bicol Region view"
+              className="flex shrink-0 items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-1 text-[11px] text-[#CBD5E1] hover:bg-white/[0.1]"
+            >
+              <RotateCcw className="h-3 w-3" />
+              <span className="hidden sm:inline">Reset</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Bottom-Left Utility Palette Legend & Detail Layer Toggles */}
+      <div className="glass-panel absolute bottom-10 left-3 z-10 w-[248px] rounded-xl p-3 text-xs sm:left-4 sm:w-[268px]">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-1.5">
+            <span
+              className="h-2.5 w-2.5 rounded-full"
+              style={{ backgroundColor: activePalette.accent }}
+            />
+            <span className="font-semibold text-[#F3F6FA]">{activePalette.label} Risk</span>
+          </div>
+          <span className="font-mono-tabular flex items-center gap-1 text-[10px] text-[#9AA7B8]">
+            <Compass className="h-3 w-3" />
+            {zoomTierLabel}
+          </span>
         </div>
 
-        {hoveredZone && (
-          <div className="glass-panel pointer-events-none absolute top-20 left-1/2 -translate-x-1/2 rounded-lg px-3 py-1.5 text-xs shadow-lg">
-            <span className="font-semibold text-[#F3F6FA]">{hoveredZone.name}</span>
-            <span className="mx-2 text-[#637184]">·</span>
-            <span className="font-mono-tabular text-[#F3F6FA]">
-              {hoveredZone.scores[activeUtility]}/100
+        <p className="mt-0.5 text-[10px] text-[#9AA7B8]">{activePalette.shortLabel}</p>
+
+        {/* Smooth Multi-Stop Utility Gradient Bar */}
+        <div className="mt-2">
+          <div
+            className="h-2 w-full rounded-full"
+            style={{
+              background: `linear-gradient(90deg, ${activePalette.stops
+                .map((s) => `${s.color} ${s.score}%`)
+                .join(', ')})`,
+            }}
+          />
+          <div className="font-mono-tabular mt-1 flex justify-between text-[9px] text-[#637184]">
+            <span>0 Low</span>
+            <span>25</span>
+            <span>50</span>
+            <span>75</span>
+            <span>100 Crit</span>
+          </div>
+        </div>
+
+        {/* Detail Layer Toggles */}
+        <div className="mt-2.5 flex items-center gap-1.5 border-t border-white/[0.08] pt-2.5">
+          <button
+            type="button"
+            data-testid="toggle-micro-grid"
+            onClick={() => setShowMicroGrid((v) => !v)}
+            className={`flex flex-1 items-center justify-center gap-1 rounded-md border px-2 py-1 text-[10px] font-medium transition-colors ${
+              showMicroGrid
+                ? 'border-sky-400/30 bg-sky-500/15 text-sky-200'
+                : 'border-white/[0.08] bg-white/[0.02] text-[#9AA7B8]'
+            }`}
+          >
+            <ZoomIn className="h-3 w-3" />
+            <span>Micro-Grid</span>
+          </button>
+          <button
+            type="button"
+            data-testid="toggle-infra-assets"
+            onClick={() => setShowInfrastructure((v) => !v)}
+            className={`flex flex-1 items-center justify-center gap-1 rounded-md border px-2 py-1 text-[10px] font-medium transition-colors ${
+              showInfrastructure
+                ? 'border-amber-400/30 bg-amber-500/15 text-amber-200'
+                : 'border-white/[0.08] bg-white/[0.02] text-[#9AA7B8]'
+            }`}
+          >
+            <Layers className="h-3 w-3" />
+            <span>Assets</span>
+          </button>
+        </div>
+
+        {showInfrastructure && (
+          <div className="mt-2 flex items-center justify-between text-[10px] text-[#9AA7B8]">
+            <span className="flex items-center gap-1">
+              <span className="h-2 w-2 rounded-full bg-[#FBBF24]" /> Power
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="h-2 w-2 rounded-full bg-[#22D3EE]" /> Water
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="h-2 w-2 rounded-full bg-[#C084FC]" /> Telco
             </span>
           </div>
         )}
       </div>
-    );
-  }
 
-  return (
-    <div className="relative h-full w-full" data-testid="mapbox-container">
-      <div ref={containerRef} className="h-full w-full" />
-      {hoveredZone && (
-        <div className="glass-panel pointer-events-none absolute top-20 left-1/2 -translate-x-1/2 rounded-lg px-3 py-1.5 text-xs">
-          <span className="font-semibold text-[#F3F6FA]">{hoveredZone.name}</span>
-          <span className="mx-2 text-[#637184]">·</span>
-          <span className="font-mono-tabular text-[#F3F6FA]">
-            {hoveredZone.scores[activeUtility]}/100
-          </span>
+      {/* Mapbox Canvas OR Interactive SVG Fallback */}
+      {!hasMapbox || webglFailed ? (
+        <div className="relative flex h-full w-full items-center justify-center">
+          <div
+            className="pointer-events-none absolute inset-0 opacity-20"
+            style={{
+              backgroundImage:
+                'radial-gradient(circle at 1px 1px, rgba(148,163,184,0.22) 1px, transparent 0)',
+              backgroundSize: '28px 28px',
+            }}
+          />
+          {!geojson || !svgScene ? (
+            <div className="text-sm text-[#9AA7B8]">Loading Bicol Region geospatial grid...</div>
+          ) : (
+            <svg
+              viewBox="0 0 1000 720"
+              className="h-full w-full max-h-[92vh] max-w-[1280px] select-none p-4 sm:p-8"
+              role="img"
+              aria-label="Bicol Region multi-utility storm risk map"
+            >
+              {svgScene.zonePaths.map((item) => {
+                const z = scoreBySlug.get(item.slug);
+                const score = scaleScoreForHorizon(z ? z.scores[activeUtility] : 0, horizonHours);
+                const isSelected = item.slug === selectedSlug;
+                const fill = getUtilityScoreColor(activeUtility, score);
+                return (
+                  <g
+                    key={item.slug}
+                    className="cursor-pointer"
+                    onClick={() => onSelectZone(item.slug)}
+                    onMouseEnter={() =>
+                      z &&
+                      setHoveredInfo({
+                        title: item.name,
+                        subtitle: `${z.province ?? 'Bicol'} · ${z.electricCoop ?? z.feederGroup}`,
+                        score,
+                        accent: activePalette.accent,
+                      })
+                    }
+                    onMouseLeave={() => setHoveredInfo(null)}
+                    data-testid={`zone-poly-${item.slug}`}
+                  >
+                    <path
+                      d={item.d}
+                      fill={fill}
+                      fillOpacity={svgScene.isZoomed && isSelected ? 0.18 : isSelected ? 0.72 : 0.48}
+                      stroke={isSelected ? '#F8FAFC' : 'rgba(255,255,255,0.2)'}
+                      strokeWidth={isSelected ? 2.2 : 0.8}
+                      style={{ transition: 'fill 260ms ease, fill-opacity 150ms ease' }}
+                    />
+                  </g>
+                );
+              })}
+
+              {/* Clipped Intra-Area Micro-Sectors when zoomed into a province or zone */}
+              {svgScene.focusedMicroSectors.map(({ sector, d }) => (
+                <path
+                  key={sector.properties.sectorId}
+                  d={d}
+                  fill={sector.properties.fillColor}
+                  fillOpacity={0.76}
+                  stroke="rgba(11,15,20,0.65)"
+                  strokeWidth={0.9}
+                  className="cursor-pointer"
+                  onClick={() => onSelectZone(sector.properties.parentSlug)}
+                  onMouseEnter={() =>
+                    setHoveredInfo({
+                      title: `${sector.properties.parentName} · ${sector.properties.sectorLabel}`,
+                      subtitle: `P:${sector.properties.power} W:${sector.properties.water} I:${sector.properties.internet}`,
+                      score: sector.properties.activeScore,
+                      accent: activePalette.accent,
+                    })
+                  }
+                  onMouseLeave={() => setHoveredInfo(null)}
+                />
+              ))}
+
+              {/* Utility Infrastructure Nodes */}
+              {svgScene.svgNodes.map(({ node, x, y }) => {
+                const color =
+                  node.properties.utility === 'power'
+                    ? '#FBBF24'
+                    : node.properties.utility === 'water'
+                    ? '#22D3EE'
+                    : '#C084FC';
+                return (
+                  <circle
+                    key={node.properties.id}
+                    cx={x}
+                    cy={y}
+                    r={svgScene.isZoomed ? 5.2 : 2.6}
+                    fill={color}
+                    stroke="#0B0F14"
+                    strokeWidth={1.3}
+                    className="cursor-pointer"
+                    onClick={() => onSelectZone(node.properties.parentSlug)}
+                  />
+                );
+              })}
+            </svg>
+          )}
+        </div>
+      ) : (
+        <div ref={containerRef} className="h-full w-full" />
+      )}
+
+      {/* Floating Hover Tactical Tooltip */}
+      {hoveredInfo && (
+        <div className="glass-panel pointer-events-none absolute left-1/2 top-16 z-20 -translate-x-1/2 rounded-lg px-3.5 py-2 text-xs shadow-xl">
+          <div className="flex items-center gap-2">
+            <span
+              className="h-2 w-2 rounded-full"
+              style={{ backgroundColor: hoveredInfo.accent }}
+            />
+            <span className="font-semibold text-[#F3F6FA]">{hoveredInfo.title}</span>
+            <span className="text-[#637184]">·</span>
+            <span className="font-mono-tabular font-semibold text-[#F3F6FA]">
+              {hoveredInfo.score}/100
+            </span>
+          </div>
+          <div className="mt-0.5 flex items-center gap-1.5 font-mono-tabular text-[10px] text-[#9AA7B8]">
+            <Eye className="h-2.5 w-2.5 text-[#637184]" />
+            <span>{hoveredInfo.subtitle}</span>
+          </div>
         </div>
       )}
     </div>

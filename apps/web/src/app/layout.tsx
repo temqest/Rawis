@@ -13,9 +13,9 @@ const mono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'Rawi — Naga Utility Storm Predictor',
+  title: 'Rawi — Bicol Utility Storm Predictor',
   description:
-    'Deterministic cascading storm risk modeling for electricity, water, and internet connectivity across Naga City’s 27 barangays.',
+    'Deterministic cascading storm risk modeling for electricity, water, and internet connectivity across the Bicol Region (Region V).',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

@@ -43,7 +43,7 @@ describe('Worker Ingestion & Idempotency', () => {
     expect(second.status).toBe('skipped');
 
     const latest = await store.getLatestRun('live', null);
-    expect(latest?.zones.length).toBe(27);
+    expect(latest?.zones.length).toBe(140);
   });
 
   it('preserves previous active run on upstream 503 failure', async () => {
@@ -56,7 +56,7 @@ describe('Worker Ingestion & Idempotency', () => {
     expect(degraded.status).toBe('degraded_fallback');
     const latest = await store.getLatestRun('live', null);
     expect(latest).not.toBeNull();
-    expect(latest?.zones.length).toBe(27);
+    expect(latest?.zones.length).toBe(140);
   });
 
   it('seeds all 4 scenario presets idempotently', async () => {

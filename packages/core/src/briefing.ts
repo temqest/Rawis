@@ -19,12 +19,16 @@ export function buildDeterministicBriefing(
     : '';
 
   if (zone) {
+    const areaTitle =
+      zone.zoneKind === 'barangay'
+        ? `Barangay ${zone.name} (${zone.municipality ?? 'Naga City'}, ${zone.province ?? 'Camarines Sur'})`
+        : `${zone.name}${zone.province ? ` (${zone.province})` : ''}`;
     const topCascade =
       zone.cascades.water[0] && zone.cascades.internet[1]
         ? `Power cascade adds +${zone.cascades.water[0].points} pts to water and +${zone.cascades.internet[0]?.points ?? 0} pts to internet.`
         : '';
     const summaryText =
-      `${modePrefix}${stalePrefix}Barangay ${zone.name} shows ${zone.tiers.composite.toUpperCase()} composite risk (${zone.scores.composite}/100): ` +
+      `${modePrefix}${stalePrefix}${areaTitle} shows ${zone.tiers.composite.toUpperCase()} composite risk (${zone.scores.composite}/100): ` +
       `Power ${zone.scores.power}, Water ${zone.scores.water}, Internet ${zone.scores.internet}. ` +
       `${topCascade} Confidence is ${zone.confidence.tier}.`;
 
@@ -45,7 +49,7 @@ export function buildDeterministicBriefing(
   const top3 = sorted.slice(0, 3).map((z) => `${z.name} (${z.scores.composite})`).join(', ');
 
   const summaryText =
-    `${modePrefix}${stalePrefix}Naga City overview: ${highOrCrit.length} of ${run.zones.length} barangays are at High/Critical composite risk ` +
+    `${modePrefix}${stalePrefix}Bicol Region overview: ${highOrCrit.length} of ${run.zones.length} monitored zones are at High/Critical composite risk ` +
     `with ${Math.round(run.weatherSummary.windGustKmh)} km/h gusts and ${Math.round(run.weatherSummary.rain24hMm)} mm 24h rain. ` +
     `Highest exposure: ${top3}. Confidence: ${run.overallConfidence.tier}.`;
 
