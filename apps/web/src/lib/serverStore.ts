@@ -28,8 +28,12 @@ function resolveRepoRoot(): string {
 }
 
 function getLocalDir(): string {
+  if (process.env.VERCEL) {
+    const configured = process.env.LOCAL_STORE_DIR;
+    if (configured && configured.startsWith('/tmp/')) return configured;
+    return path.join('/tmp', 'rawi-data');
+  }
   if (process.env.LOCAL_STORE_DIR) return process.env.LOCAL_STORE_DIR;
-  if (process.env.VERCEL) return path.join('/tmp', 'rawi-data');
   return path.join(resolveRepoRoot(), '.data');
 }
 
