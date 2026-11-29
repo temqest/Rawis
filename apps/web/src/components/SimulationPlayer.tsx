@@ -24,7 +24,17 @@ import { Button } from '@/components/ui/button';
 interface SimulationPlayerProps {
   simulation: StormSimulationController;
   hideExit?: boolean;
+  inSimulator?: boolean;
 }
+
+const TIMELINE_TICKS = [
+  { hour: -12, label: 'T-12h', responsiveClass: '' },
+  { hour: -6, label: 'T-6h', responsiveClass: 'hidden sm:inline-flex' },
+  { hour: 0, label: 'Landfall (0h)', responsiveClass: '', isLandfall: true },
+  { hour: 6, label: 'T+6h', responsiveClass: 'hidden sm:inline-flex' },
+  { hour: 12, label: 'T+12h', responsiveClass: 'hidden md:inline-flex' },
+  { hour: 24, label: 'T+24h', responsiveClass: '' },
+] as const;
 
 function formatHourOffset(hour: number): string {
   const rounded = Math.round(hour * 10) / 10;
@@ -33,7 +43,11 @@ function formatHourOffset(hour: number): string {
   return `T${sign}${rounded % 1 === 0 ? rounded.toFixed(0) : rounded.toFixed(1)}h`;
 }
 
-export function SimulationPlayer({ simulation, hideExit = false }: SimulationPlayerProps) {
+export function SimulationPlayer({
+  simulation,
+  hideExit = false,
+  inSimulator = false,
+}: SimulationPlayerProps) {
   const {
     frame,
     trackId,
@@ -58,31 +72,37 @@ export function SimulationPlayer({ simulation, hideExit = false }: SimulationPla
   return (
     <div
       data-testid="simulation-player"
-      className="glass-panel border-t border-violet-500/25 bg-[#0E1319]/95 px-4 py-3 text-xs shadow-2xl backdrop-blur-md"
+      className="glass-panel border-t border-violet-500/25 bg-[#0E1319]/95 px-4 py-2.5 text-xs shadow-2xl backdrop-blur-md"
     >
-      <div className="mx-auto flex max-w-[1440px] flex-col gap-2.5">
+      <div className="mx-auto flex max-w-[1440px] flex-col gap-2">
         {/* Top Row: Track Selector, Phase, Live Impact Counters, Close */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <Badge className="border-violet-400/30 bg-violet-500/15 text-[10px] font-semibold uppercase tracking-wider text-violet-200">
               {activePreset.signalLevel}
             </Badge>
-            <select
-              aria-label="Select storm track preset"
-              data-testid="sim-track-select"
-              value={trackId}
-              onChange={(e) => setTrackId(e.target.value)}
-              className="h-7 rounded-md border border-white/[0.1] bg-[#0B0F14] px-2 text-xs font-medium text-[#F3F6FA] outline-none focus:border-violet-400"
-            >
-              {STORM_TRACK_PRESETS.map((preset) => (
-                <option key={preset.id} value={preset.id}>
-                  {preset.name}
+            {inSimulator ? (
+              <span className="text-xs font-semibold text-[#F3F6FA]">
+                {activePreset.shortLabel}
+              </span>
+            ) : (
+              <select
+                aria-label="Select storm track preset"
+                data-testid="sim-track-select"
+                value={trackId}
+                onChange={(e) => setTrackId(e.target.value)}
+                className="h-7 rounded-md border border-white/[0.1] bg-[#0B0F14] px-2 text-xs font-medium text-[#F3F6FA] outline-none focus:border-violet-400"
+              >
+                {STORM_TRACK_PRESETS.map((preset) => (
+                  <option key={preset.id} value={preset.id}>
+                    {preset.name}
+                  </option>
+                ))}
+                <option value="custom-storm">
+                  {isCustom ? `Custom: ${activePreset.shortLabel}` : 'Custom Storm Builder'}
                 </option>
-              ))}
-              <option value="custom-storm">
-                {isCustom ? `Custom: ${activePreset.shortLabel}` : 'Custom Storm Builder'}
-              </option>
-            </select>
+              </select>
+            )}
             <span
               data-testid="sim-phase-label"
               className="hidden rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[11px] font-medium text-[#CBD5E1] sm:inline-block"
@@ -190,30 +210,46 @@ export function SimulationPlayer({ simulation, hideExit = false }: SimulationPla
               className="h-1.5 w-full cursor-pointer accent-violet-500"
             />
             <div className="font-mono-tabular flex justify-between text-[10px] text-[#637184]">
-              <span>T-12h</span>
-              <span className="hidden sm:inline">T-6h</span>
-              <span className="font-semibold text-violet-300">Landfall (0h)</span>
-              <span className="hidden sm:inline">T+6h</span>
-              <span className="hidden md:inline">T+12h</span>
-              <span>T+24h</span>
+              {TIMELINE_TICKS.map((tick) => {
+                const isActive = Math.abs(hourOffset - tick.hour) < 0.5;
+                return (
+                  <button
+                    key={tick.hour}
+                    type="button"
+                    data-testid={`sim-tick-${tick.hour}`}
+                    onClick={() => setHourOffset(tick.hour)}
+                    className={`${tick.responsiveClass} cursor-pointer rounded px-1 py-0.5 transition-colors hover:bg-white/[0.08] hover:text-[#F8FAFC] ${
+                      isActive
+                        ? 'bg-violet-500/20 font-semibold text-violet-200'
+                        : 'isLandfall' in tick && tick.isLandfall
+                        ? 'font-semibold text-violet-300'
+                        : 'text-[#637184]'
+                    }`}
+                  >
+                    {tick.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
-          <div className="flex shrink-0 flex-col items-end gap-0.5 rounded-md border border-violet-500/30 bg-violet-500/10 px-2.5 py-1">
-            <div
-              data-testid="sim-pht-readout"
-              className="font-mono-tabular flex items-center gap-1 text-xs font-semibold text-[#F8FAFC]"
-            >
-              <Clock className="h-3 w-3 text-violet-300" />
-              <span>{phtDisplay.fullLabel}</span>
+          {!inSimulator && (
+            <div className="flex shrink-0 flex-col items-end gap-0.5 rounded-md border border-violet-500/30 bg-violet-500/10 px-2.5 py-1">
+              <div
+                data-testid="sim-pht-readout"
+                className="font-mono-tabular flex items-center gap-1 text-xs font-semibold text-[#F8FAFC]"
+              >
+                <Clock className="h-3 w-3 text-violet-300" />
+                <span>{phtDisplay.fullLabel}</span>
+              </div>
+              <div
+                data-testid="sim-time-readout"
+                className="font-mono-tabular text-[10px] font-medium text-violet-300"
+              >
+                {formatHourOffset(hourOffset)}
+              </div>
             </div>
-            <div
-              data-testid="sim-time-readout"
-              className="font-mono-tabular text-[10px] font-medium text-violet-300"
-            >
-              {formatHourOffset(hourOffset)}
-            </div>
-          </div>
+          )}
         </div>
       </div>
     </div>

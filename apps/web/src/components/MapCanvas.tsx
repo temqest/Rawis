@@ -40,6 +40,7 @@ interface MapCanvasProps {
   activeProvince: string;
   zoomFocusNonce?: number;
   stormOverlay?: StormOverlayData | null;
+  leftInset?: boolean;
   onSelectProvince: (province: string) => void;
   onSelectZone: (slug: string) => void;
 }
@@ -133,6 +134,7 @@ export function MapCanvas({
   activeProvince,
   zoomFocusNonce = 0,
   stormOverlay = null,
+  leftInset = false,
   onSelectProvince,
   onSelectZone,
 }: MapCanvasProps) {
@@ -945,7 +947,11 @@ export function MapCanvas({
       data-testid={!hasMapbox || webglFailed ? 'svg-map-fallback' : 'mapbox-container'}
     >
       {/* Top Province & Region Quick-Focus Bar */}
-      <div className="pointer-events-none absolute left-3 right-3 top-3 z-10 flex flex-wrap items-center gap-1.5 sm:left-4 sm:right-40 sm:top-4">
+      <div
+        className={`pointer-events-none absolute left-3 right-3 top-3 z-10 flex flex-wrap items-center gap-1.5 transition-[left] duration-200 sm:left-4 sm:right-40 sm:top-4 ${
+          leftInset ? 'lg:left-[356px]' : ''
+        }`}
+      >
         <div className="glass-panel pointer-events-auto flex max-w-full items-center gap-1 overflow-x-auto rounded-lg p-1">
           {BICOL_REGION_OPTIONS.map((opt) => {
             const active = activeProvince === opt.id;
@@ -980,7 +986,11 @@ export function MapCanvas({
       </div>
 
       {/* Bottom-Left Utility Palette Legend & Detail Layer Toggles */}
-      <div className="glass-panel absolute bottom-10 left-3 z-10 w-[248px] rounded-xl p-3 text-xs sm:left-4 sm:w-[268px]">
+      <div
+        className={`glass-panel absolute bottom-10 left-3 z-10 w-[248px] rounded-xl p-3 text-xs transition-[left] duration-200 sm:left-4 sm:w-[268px] ${
+          leftInset ? 'lg:left-[356px]' : ''
+        }`}
+      >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-1.5">
             <span

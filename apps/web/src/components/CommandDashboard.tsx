@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -143,6 +143,39 @@ export function CommandDashboard({
   );
   const [loadingMode, setLoadingMode] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [isSimulatorFullscreen, setIsSimulatorFullscreen] = useState(false);
+  const dashboardRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onFullscreenChange = () => {
+      if (!document.fullscreenElement) {
+        setIsSimulatorFullscreen(false);
+      }
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
+  }, []);
+
+  useEffect(() => {
+    if (activeView !== 'simulator' && isSimulatorFullscreen) {
+      setIsSimulatorFullscreen(false);
+      if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+      }
+    }
+  }, [activeView, isSimulatorFullscreen]);
+
+  const toggleSimulatorFullscreen = useCallback(() => {
+    setIsSimulatorFullscreen((prev) => {
+      const next = !prev;
+      if (next) {
+        dashboardRef.current?.requestFullscreen?.().catch(() => {});
+      } else if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+      }
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     if (window.innerWidth < 768) {
@@ -207,11 +240,19 @@ export function CommandDashboard({
       else if (e.key === '2') setActiveUtility('power');
       else if (e.key === '3') setActiveUtility('water');
       else if (e.key === '4') setActiveUtility('internet');
-      else if (e.key === 'Escape') setSelectedSlug(null);
+      else if (e.key === 'Escape') {
+        if (selectedSlug) setSelectedSlug(null);
+        else if (isSimulatorFullscreen) {
+          setIsSimulatorFullscreen(false);
+          if (document.fullscreenElement) {
+            document.exitFullscreen().catch(() => {});
+          }
+        }
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [isSimulatorFullscreen, selectedSlug]);
 
   const selectedZone = useMemo(
     () => run.zones.find((z) => z.slug === selectedSlug) ?? null,
@@ -291,32 +332,31 @@ export function CommandDashboard({
   }, []);
 
   const isSimulation = run.mode === 'scenario';
+  const hideOuterChrome = isSimulatorFullscreen && activeView === 'simulator';
 
   return (
-    <div className="flex h-dvh w-screen overflow-hidden bg-[#0B0F14] text-[#F3F6FA]">
+    <div
+      ref={dashboardRef}
+      className="flex h-dvh w-screen overflow-hidden bg-[#0B0F14] text-[#F3F6FA]"
+    >
       {/* Left Operational Sidebar (drawer overlay on mobile, static rail on md+) */}
-      {sidebarOpen && (
+      {!hideOuterChrome && sidebarOpen && (
         <div
           className="fixed inset-0 z-30 bg-black/50 md:hidden"
           onClick={() => setSidebarOpen(false)}
           aria-hidden="true"
         />
       )}
-      <aside
+      {!hideOuterChrome && (
+        <aside
         aria-label="Operations navigation"
         className={`cockpit-transition fixed inset-y-0 left-0 z-40 flex shrink-0 flex-col border-r border-white/[0.08] bg-[#0E1319] md:static ${
           sidebarOpen ? 'w-[258px] translate-x-0' : 'w-0 -translate-x-full overflow-hidden border-r-0 md:translate-x-0'
         }`}
       >
         {/* Rawi Brand Header */}
-        <div className="flex h-14 items-center justify-between border-b border-white/[0.08] px-4">
-          <div className="flex items-baseline gap-2">
-            <h1 className="text-base font-bold tracking-tight text-[#F3F6FA]">Rawi</h1>
-            <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
-          </div>
-          <Badge variant="outline" className="font-mono-tabular border-white/10 text-[10px] text-[#9AA7B8]">
-            Bicol · Ops
-          </Badge>
+        <div className="flex h-14 items-center border-b border-white/[0.08] px-4">
+          <h1 className="text-base font-bold tracking-tight text-[#F3F6FA]">Rawi</h1>
         </div>
 
         {/* Sidebar Navigation */}
@@ -484,10 +524,12 @@ export function CommandDashboard({
           </div>
         </div>
       </aside>
+      )}
 
       {/* Main Workspace */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {/* Top Breadcrumb & Scenario Bar */}
+        {!hideOuterChrome && (
         <header className="flex h-14 shrink-0 items-center justify-between border-b border-white/[0.08] bg-[#0B0F14] px-4 sm:px-6">
           <div className="flex items-center gap-3">
             <Button
@@ -520,87 +562,99 @@ export function CommandDashboard({
           </div>
 
           <div className="flex items-center gap-2">
-            {/* Compact Map / Table Switcher in Header */}
-            <Tabs value={activeView} onValueChange={(v) => setActiveView(v as ActiveView)}>
-              <TabsList className="h-8 border border-white/[0.08] bg-[#11161D] p-0.5">
-                <TabsTrigger
-                  value="map"
-                  className="h-7 gap-1 px-2.5 text-[11px] data-[state=active]:bg-white/[0.12] data-[state=active]:text-[#F3F6FA]"
-                >
-                  <MapIcon className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Map View</span>
-                </TabsTrigger>
-                <TabsTrigger
-                  value="table"
-                  className="h-7 gap-1 px-2.5 text-[11px] data-[state=active]:bg-white/[0.12] data-[state=active]:text-[#F3F6FA]"
-                >
-                  <TableIcon className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Table View</span>
-                </TabsTrigger>
-              </TabsList>
-            </Tabs>
-
-            {/* Forecast Horizon Selector */}
-            <div className="hidden items-center gap-0.5 rounded-lg border border-white/[0.08] bg-[#11161D] p-0.5 lg:flex">
-              {FORECAST_HORIZONS.map((h) => {
-                const active = horizonHours === h.hours;
-                return (
-                  <button
-                    key={h.hours}
-                    type="button"
-                    onClick={() => setHorizonHours(h.hours)}
-                    className={`font-mono-tabular rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
-                      active
-                        ? 'bg-white/[0.12] text-[#F3F6FA]'
-                        : 'text-[#9AA7B8] hover:text-[#F3F6FA]'
-                    }`}
+            {/* Compact Map / Table Switcher in Header (hidden in Storm Simulator) */}
+            {activeView !== 'simulator' && (
+              <Tabs
+                value={activeView}
+                onValueChange={(v) => setActiveView(v as ActiveView)}
+              >
+                <TabsList className="h-8 border border-white/[0.08] bg-[#11161D] p-0.5">
+                  <TabsTrigger
+                    value="map"
+                    className="h-7 gap-1 px-2.5 text-[11px] data-[state=active]:bg-white/[0.12] data-[state=active]:text-[#F3F6FA]"
                   >
-                    {h.label}
-                  </button>
-                );
-              })}
-            </div>
+                    <MapIcon className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Map View</span>
+                  </TabsTrigger>
+                  <TabsTrigger
+                    value="table"
+                    className="h-7 gap-1 px-2.5 text-[11px] data-[state=active]:bg-white/[0.12] data-[state=active]:text-[#F3F6FA]"
+                  >
+                    <TableIcon className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Table View</span>
+                  </TabsTrigger>
+                </TabsList>
+              </Tabs>
+            )}
 
-            <label className="sr-only" htmlFor="mode-selector">
-              Data mode or storm scenario
-            </label>
-            <select
-              id="mode-selector"
-              data-testid="mode-selector"
-              value={modeValue}
-              disabled={loadingMode}
-              onChange={(e) => void handleModeChange(e.target.value)}
-              className="rounded-lg border border-white/[0.08] bg-[#11161D] px-3 py-1.5 text-xs font-medium text-[#F3F6FA] outline-none transition-colors focus:border-amber-500"
-            >
-              {SCENARIO_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
+            {/* Forecast Horizon Selector (hidden in Storm Simulator where timeline controls time) */}
+            {activeView !== 'simulator' && (
+              <div className="hidden items-center gap-0.5 rounded-lg border border-white/[0.08] bg-[#11161D] p-0.5 lg:flex">
+                {FORECAST_HORIZONS.map((h) => {
+                  const active = horizonHours === h.hours;
+                  return (
+                    <button
+                      key={h.hours}
+                      type="button"
+                      onClick={() => setHorizonHours(h.hours)}
+                      className={`font-mono-tabular rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
+                        active
+                          ? 'bg-white/[0.12] text-[#F3F6FA]'
+                          : 'text-[#9AA7B8] hover:text-[#F3F6FA]'
+                      }`}
+                    >
+                      {h.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
-            <Button
-              type="button"
-              size="sm"
-              data-testid="toggle-storm-timeline"
-              aria-pressed={simulation.enabled}
-              onClick={() =>
-                simulation.enabled ? simulation.stopSimulation() : simulation.startSimulation()
-              }
-              className={`h-8 gap-1.5 border px-2.5 text-xs font-medium transition-colors ${
-                simulation.enabled
-                  ? 'border-violet-400/50 bg-violet-600 text-white hover:bg-violet-500'
-                  : 'border-white/[0.1] bg-[#11161D] text-[#CBD5E1] hover:bg-white/[0.08] hover:text-white'
-              }`}
-            >
-              <Activity className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Storm Timeline</span>
-            </Button>
+            {activeView !== 'simulator' && (
+              <>
+                <label className="sr-only" htmlFor="mode-selector">
+                  Data mode or storm scenario
+                </label>
+                <select
+                  id="mode-selector"
+                  data-testid="mode-selector"
+                  value={modeValue}
+                  disabled={loadingMode}
+                  onChange={(e) => void handleModeChange(e.target.value)}
+                  className="rounded-lg border border-white/[0.08] bg-[#11161D] px-3 py-1.5 text-xs font-medium text-[#F3F6FA] outline-none transition-colors focus:border-amber-500"
+                >
+                  {SCENARIO_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+
+                <Button
+                  type="button"
+                  size="sm"
+                  data-testid="toggle-storm-timeline"
+                  aria-pressed={simulation.enabled}
+                  onClick={() =>
+                    simulation.enabled ? simulation.stopSimulation() : simulation.startSimulation()
+                  }
+                  className={`h-8 gap-1.5 border px-2.5 text-xs font-medium transition-colors ${
+                    simulation.enabled
+                      ? 'border-violet-400/50 bg-violet-600 text-white hover:bg-violet-500'
+                      : 'border-white/[0.1] bg-[#11161D] text-[#CBD5E1] hover:bg-white/[0.08] hover:text-white'
+                  }`}
+                >
+                  <Activity className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Storm Timeline</span>
+                </Button>
+              </>
+            )}
           </div>
         </header>
+        )}
 
-        {/* Simulation or Stale Alert Strip */}
-        {(isSimulation || run.stale) && (
+        {/* Simulation or Stale Alert Strip (suppressed inside dedicated Storm Simulator view) */}
+        {activeView !== 'simulator' && (isSimulation || run.stale) && (
           <div
             data-testid={isSimulation ? 'simulation-banner' : 'stale-banner'}
             className={`flex shrink-0 items-center justify-center gap-2 border-b px-4 py-1.5 text-xs font-medium ${
@@ -635,6 +689,9 @@ export function CommandDashboard({
             activeProvince={activeProvince}
             zoomFocusNonce={zoomFocusNonce}
             stormOverlay={stormOverlay}
+            isFullscreen={isSimulatorFullscreen}
+            onToggleFullscreen={toggleSimulatorFullscreen}
+            onSelectUtility={setActiveUtility}
             onSelectProvince={setActiveProvince}
             onSelectZone={(slug) => setSelectedSlug(slug)}
           />

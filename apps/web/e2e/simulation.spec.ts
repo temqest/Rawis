@@ -73,4 +73,38 @@ test.describe('Animated Storm Timeline Simulation', () => {
     await expect(page.getByTestId('sim-pht-readout')).toContainText('10:30 PM PHT');
     await expect(page.getByTestId('sim-time-readout')).toContainText('LANDFALL');
   });
+
+  test('supports collapsing Storm Scenario Studio, fullscreen focus mode, and clickable timeline ticks', async ({
+    page,
+  }) => {
+    await page.goto('/');
+
+    await page.getByTestId('nav-storm-simulator').click();
+    await expect(page.getByTestId('storm-simulator-view')).toBeVisible();
+
+    // Prominent PHT Time HUD is visible at the top of the simulator
+    await expect(page.getByTestId('sim-time-hud')).toBeVisible();
+
+    // Storm Scenario Studio starts open on desktop and can be hidden
+    const studio = page.getByTestId('storm-scenario-studio');
+    await expect(studio).toHaveAttribute('aria-hidden', 'false');
+    await page.getByTestId('close-studio').click();
+    await expect(studio).toHaveAttribute('aria-hidden', 'true');
+
+    // Re-open via toggle button
+    await page.getByTestId('toggle-studio').click();
+    await expect(studio).toHaveAttribute('aria-hidden', 'false');
+
+    // Clickable Landfall (0h) tick jumps directly to landfall
+    await page.getByTestId('sim-tick-0').click();
+    await expect(page.getByTestId('sim-time-readout')).toContainText('LANDFALL');
+
+    // Enter Fullscreen / Focus mode hides outer sidebar
+    await page.getByTestId('sim-fullscreen-toggle').click();
+    await expect(page.getByTestId('nav-storm-simulator')).toBeHidden();
+
+    // Exit Fullscreen restores outer sidebar
+    await page.getByTestId('sim-fullscreen-toggle').click();
+    await expect(page.getByTestId('nav-storm-simulator')).toBeVisible();
+  });
 });
