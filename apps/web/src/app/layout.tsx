@@ -4,7 +4,13 @@ import 'mapbox-gl/dist/mapbox-gl.css';
 import './globals.css';
 import { cn } from "@/lib/utils";
 
-const geist = Geist({subsets:['latin'],variable:'--font-sans'});
+const geist = Geist({ subsets: ['latin'], variable: '--font-sans' });
+
+const display = Space_Grotesk({
+  subsets: ['latin'],
+  variable: '--font-display',
+  display: 'swap',
+});
 
 const mono = JetBrains_Mono({
   subsets: ['latin'],
@@ -20,7 +26,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={cn("dark", mono.variable, "font-sans", geist.variable)}>
+    <html lang="en" className={cn("dark", mono.variable, display.variable, "font-sans", geist.variable)}>
       <body className="bg-[#0B0F14] text-[#F3F6FA] antialiased selection:bg-amber-500/30 selection:text-amber-100">
         {children}
       </body>

@@ -1,10 +1,21 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+
+const DEV_EMAIL = process.env.RAWI_OPERATOR_EMAIL || 'operator@rawi.local';
+const DEV_PASSWORD = process.env.RAWI_OPERATOR_PASSWORD || 'bicol-dev-2026';
+
+async function signInToDashboard(page: Page) {
+  await page.goto('/login');
+  await page.getByLabel('Operator Email').fill(DEV_EMAIL);
+  await page.getByLabel('Password').fill(DEV_PASSWORD);
+  await page.getByTestId('login-submit').click();
+  await expect(page).toHaveURL(/\/dashboard$/);
+}
 
 test.describe('Animated Storm Timeline Simulation', () => {
   test('opens Storm Timeline player, animates storm eye, and updates cascade impact counts on scrub/play', async ({
     page,
   }) => {
-    await page.goto('/');
+    await signInToDashboard(page);
 
     await expect(page.getByRole('heading', { name: 'Rawi' })).toBeVisible();
 
@@ -56,7 +67,7 @@ test.describe('Animated Storm Timeline Simulation', () => {
   test('opens Storm Simulator left tab, builds a custom storm, and displays 10:30 PM PHT schedule', async ({
     page,
   }) => {
-    await page.goto('/');
+    await signInToDashboard(page);
 
     await page.getByTestId('nav-storm-simulator').click();
     await expect(page.getByTestId('storm-simulator-view')).toBeVisible();
@@ -77,7 +88,7 @@ test.describe('Animated Storm Timeline Simulation', () => {
   test('supports collapsing Storm Scenario Studio, fullscreen focus mode, and clickable timeline ticks', async ({
     page,
   }) => {
-    await page.goto('/');
+    await signInToDashboard(page);
 
     await page.getByTestId('nav-storm-simulator').click();
     await expect(page.getByTestId('storm-simulator-view')).toBeVisible();

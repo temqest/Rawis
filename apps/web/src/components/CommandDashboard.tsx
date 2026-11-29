@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   Activity,
   AlertTriangle,
@@ -12,6 +13,7 @@ import {
   Layers,
   LayoutDashboard,
   ListFilter,
+  LogOut,
   Map as MapIcon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -90,6 +92,7 @@ export function CommandDashboard({
   provincesGeoJson,
   zoneProfiles = [],
 }: CommandDashboardProps) {
+  const router = useRouter();
   const [rawRun, setRun] = useState<LatestRiskResponse>(initialRun);
   const simulation = useStormSimulation(zoneProfiles);
 
@@ -649,6 +652,23 @@ export function CommandDashboard({
                 </Button>
               </>
             )}
+
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-testid="sign-out-btn"
+              onClick={async () => {
+                await fetch('/api/auth/logout', { method: 'POST' });
+                router.push('/');
+                router.refresh();
+              }}
+              aria-label="Sign out"
+              className="h-8 gap-1.5 border border-white/[0.08] bg-[#11161D] px-2.5 text-xs font-medium text-[#9AA7B8] hover:bg-white/[0.06] hover:text-[#F3F6FA]"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span className="hidden md:inline">Sign out</span>
+            </Button>
           </div>
         </header>
         )}

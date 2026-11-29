@@ -1,31 +1,22 @@
-import { getRunWithFallback, loadProvincesGeoJson, loadSeedGeoJson, loadSeedZones } from '@/lib/serverStore';
-import { CommandDashboard } from '@/components/CommandDashboard';
+import { getServerSession } from '@/lib/auth';
+import { loadProvincesGeoJson, loadSeedZones } from '@/lib/serverStore';
 import type { GeoFeatureCollection } from '@/lib/microGrid';
+import { LandingPage } from '@/components/LandingPage';
 
 export const dynamic = 'force-dynamic';
 
 export default async function HomePage() {
-  const [liveRun, geojson, provincesGeoJson, zoneProfiles] = await Promise.all([
-    getRunWithFallback('live', null),
-    loadSeedGeoJson(),
+  const [session, provincesGeoJson, zoneProfiles] = await Promise.all([
+    getServerSession(),
     loadProvincesGeoJson(),
     loadSeedZones(),
   ]);
 
-  if (!liveRun) {
-    return (
-      <div className="flex h-dvh items-center justify-center bg-[#0B0F14] text-sm text-[#9AA7B8]">
-        Initializing Bicol Region utility risk model...
-      </div>
-    );
-  }
-
   return (
-    <CommandDashboard
-      initialRun={liveRun}
-      initialGeoJson={geojson as GeoFeatureCollection}
+    <LandingPage
       provincesGeoJson={provincesGeoJson as GeoFeatureCollection}
       zoneProfiles={zoneProfiles}
+      isAuthenticated={Boolean(session)}
     />
   );
 }
