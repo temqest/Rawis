@@ -28,8 +28,26 @@ function resolveRepoRoot(): string {
 }
 
 function getLocalDir(): string {
+  if (process.env.LOCAL_STORE_DIR) return process.env.LOCAL_STORE_DIR;
+  if (process.env.VERCEL) return path.join('/tmp', 'rawi-data');
+  return path.join(resolveRepoRoot(), '.data');
+}
+
+async function readSeedFile(filename: string): Promise<string> {
   const root = resolveRepoRoot();
-  return process.env.LOCAL_STORE_DIR ?? path.join(root, '.data');
+  const candidates = [
+    path.join(root, 'supabase', 'seed', filename),
+    path.join(process.cwd(), 'supabase', 'seed', filename),
+    path.join(process.cwd(), '..', '..', 'supabase', 'seed', filename),
+  ];
+  for (const filePath of candidates) {
+    try {
+      return await fs.readFile(filePath, 'utf8');
+    } catch {
+      // Try next candidate
+    }
+  }
+  throw new Error(`Seed file not found: ${filename}`);
 }
 
 export function getStore(): RiskStore {
@@ -38,37 +56,42 @@ export function getStore(): RiskStore {
 
 export async function loadSeedZones(): Promise<ZoneProfile[]> {
   if (cachedZones) return cachedZones;
-  const root = resolveRepoRoot();
   try {
-    const raw = await fs.readFile(path.join(root, 'supabase', 'seed', 'bicol_vulnerability.json'), 'utf8');
+    const raw = await readSeedFile('bicol_vulnerability.json');
     const parsed = JSON.parse(raw) as { zones: ZoneProfile[] };
     cachedZones = parsed.zones;
   } catch {
-    const raw = await fs.readFile(path.join(root, 'supabase', 'seed', 'naga_vulnerability.json'), 'utf8');
-    const parsed = JSON.parse(raw) as { zones: ZoneProfile[] };
-    cachedZones = parsed.zones;
+    try {
+      const raw = await readSeedFile('naga_vulnerability.json');
+      const parsed = JSON.parse(raw) as { zones: ZoneProfile[] };
+      cachedZones = parsed.zones;
+    } catch {
+      cachedZones = [];
+    }
   }
   return cachedZones;
 }
 
 export async function loadSeedGeoJson(): Promise<unknown> {
   if (cachedGeoJson) return cachedGeoJson;
-  const root = resolveRepoRoot();
   try {
-    const raw = await fs.readFile(path.join(root, 'supabase', 'seed', 'bicol_zones.geojson'), 'utf8');
+    const raw = await readSeedFile('bicol_zones.geojson');
     cachedGeoJson = JSON.parse(raw);
   } catch {
-    const raw = await fs.readFile(path.join(root, 'supabase', 'seed', 'naga_barangays.geojson'), 'utf8');
-    cachedGeoJson = JSON.parse(raw);
+    try {
+      const raw = await readSeedFile('naga_barangays.geojson');
+      cachedGeoJson = JSON.parse(raw);
+    } catch {
+      cachedGeoJson = { type: 'FeatureCollection', features: [] };
+    }
   }
   return cachedGeoJson;
 }
 
 export async function loadProvincesGeoJson(): Promise<unknown> {
   if (cachedProvincesGeoJson) return cachedProvincesGeoJson;
-  const root = resolveRepoRoot();
   try {
-    const raw = await fs.readFile(path.join(root, 'supabase', 'seed', 'bicol_provinces.geojson'), 'utf8');
+    const raw = await readSeedFile('bicol_provinces.geojson');
     cachedProvincesGeoJson = JSON.parse(raw);
   } catch {
     cachedProvincesGeoJson = { type: 'FeatureCollection', features: [] };

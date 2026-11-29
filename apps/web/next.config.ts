@@ -17,6 +17,9 @@ for (const filename of ['.env', '.env.local']) {
 const nextConfig: NextConfig = {
   transpilePackages: ['@usp/core'],
   outputFileTracingRoot: rootDir,
+  outputFileTracingIncludes: {
+    '/*': ['../../supabase/seed/**/*'],
+  },
   env: {
     NEXT_PUBLIC_MAPBOX_TOKEN: process.env.NEXT_PUBLIC_MAPBOX_TOKEN ?? '',
     NEXT_PUBLIC_SUPABASE_URL: process.env.NEXT_PUBLIC_SUPABASE_URL ?? '',
