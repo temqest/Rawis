@@ -23,6 +23,7 @@ import {
   Table as TableIcon,
   Wifi,
   Wind,
+  Wrench,
   Zap,
 } from 'lucide-react';
 import type { LatestRiskResponse, SeverityTier, UtilityType, ZoneProfile } from '@usp/core';
@@ -39,6 +40,7 @@ import {
 } from '@/lib/theme';
 import { MapCanvas, type GeoFeatureCollection, type StormOverlayData } from '@/components/MapCanvas';
 import { InspectorDrawer } from '@/components/InspectorDrawer';
+import { DispatchView } from '@/components/DispatchView';
 import { buildSitrepCsv, buildSitrepMarkdown, triggerFileDownload } from '@/lib/sitrepExport';
 import { SimulationPlayer } from '@/components/SimulationPlayer';
 import { StormSimulatorView } from '@/components/StormSimulatorView';
@@ -73,7 +75,7 @@ interface CommandDashboardProps {
   zoneProfiles?: ZoneProfile[];
 }
 
-type ActiveView = 'table' | 'map' | 'simulator';
+type ActiveView = 'table' | 'map' | 'dispatch' | 'simulator';
 type TierFilter = 'all' | SeverityTier;
 
 const UTILITIES: UtilityType[] = ['composite', 'power', 'water', 'internet'];
@@ -431,6 +433,20 @@ export function CommandDashboard({
                 <Button
                   type="button"
                   variant="ghost"
+                  data-testid="nav-dispatch-view"
+                  onClick={() => setActiveView('dispatch')}
+                  className={`w-full justify-start gap-2.5 text-xs font-medium ${
+                    activeView === 'dispatch'
+                      ? 'border border-amber-500/30 bg-amber-500/15 text-amber-200 hover:bg-amber-500/20 hover:text-amber-100'
+                      : 'text-[#9AA7B8] hover:bg-white/[0.05] hover:text-[#F3F6FA]'
+                  }`}
+                >
+                  <Wrench className="h-4 w-4 shrink-0" />
+                  <span>Crew Dispatch</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
                   data-testid="nav-storm-simulator"
                   onClick={() => {
                     if (!simulation.enabled) simulation.startSimulation();
@@ -589,6 +605,8 @@ export function CommandDashboard({
               <span className="font-medium text-[#F3F6FA]">
                 {activeView === 'table'
                   ? 'Dashboard'
+                  : activeView === 'dispatch'
+                  ? 'Crew Dispatch'
                   : activeView === 'simulator'
                   ? 'Storm Simulator'
                   : 'Field Map'}
@@ -617,6 +635,14 @@ export function CommandDashboard({
                   >
                     <TableIcon className="h-3.5 w-3.5" />
                     <span className="hidden sm:inline">Table View</span>
+                  </TabsTrigger>
+                  <TabsTrigger
+                    value="dispatch"
+                    data-testid="tab-dispatch-view"
+                    className="h-7 gap-1 px-2.5 text-[11px] data-[state=active]:bg-white/[0.12] data-[state=active]:text-[#F3F6FA]"
+                  >
+                    <Wrench className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Dispatch</span>
                   </TabsTrigger>
                 </TabsList>
               </Tabs>
@@ -767,6 +793,13 @@ export function CommandDashboard({
             onToggleFullscreen={toggleSimulatorFullscreen}
             onSelectUtility={setActiveUtility}
             onSelectProvince={setActiveProvince}
+            onSelectZone={(slug) => setSelectedSlug(slug)}
+          />
+        ) : activeView === 'dispatch' ? (
+          <DispatchView
+            zones={filteredZones}
+            horizonHours={horizonHours}
+            selectedSlug={selectedSlug}
             onSelectZone={(slug) => setSelectedSlug(slug)}
           />
         ) : activeView === 'table' ? (
