@@ -7,6 +7,7 @@ import {
   Clock,
   CloudRain,
   Compass,
+  Download,
   Droplets,
   Flame,
   Layers,
@@ -27,6 +28,7 @@ import {
 } from '@usp/core/simulation';
 import type { StormSimulationController } from '@/hooks/useStormSimulation';
 import { UTILITY_LABELS, UTILITY_PALETTES } from '@/lib/theme';
+import { buildSitrepCsv, buildSitrepMarkdown, triggerFileDownload } from '@/lib/sitrepExport';
 import {
   MapCanvas,
   type GeoFeatureCollection,
@@ -343,6 +345,54 @@ export function StormSimulatorView({
                 </div>
               </div>
             )}
+          </div>
+
+          <div className="hidden items-center gap-0.5 rounded-lg border border-white/[0.08] bg-[#11161D] p-0.5 md:flex">
+            <button
+              type="button"
+              data-testid="sim-export-csv"
+              onClick={() => {
+                const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+                const csv = buildSitrepCsv({ zones, horizonHours: 0 });
+                triggerFileDownload(`sim-sitrep-${stamp}.csv`, csv, 'text/csv;charset=utf-8');
+              }}
+              title="Export simulated frame as CSV"
+              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-[#CBD5E1] transition-colors hover:bg-white/[0.08] hover:text-[#F3F6FA]"
+            >
+              <Download className="h-3 w-3 text-emerald-400" />
+              <span>CSV</span>
+            </button>
+            <button
+              type="button"
+              data-testid="sim-export-md"
+              onClick={() => {
+                const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+                const frame = simulation.frame;
+                const md = buildSitrepMarkdown({
+                  zones,
+                  title: `Storm Simulator SitRep — ${frame?.preset.name ?? 'Simulated Track'}`,
+                  subtitle: `${formatOffsetBadge(simulation.hourOffset)} · ${frame?.eye.phaseLabel ?? 'Active Track'}`,
+                  horizonHours: 0,
+                  activeUtility,
+                  weatherSummary: frame
+                    ? {
+                        windSpeedKmh: frame.eye.maxWindKmh,
+                        windGustKmh: frame.eye.maxGustKmh,
+                        rain3hMm: frame.eye.rain3hMm,
+                        rain24hMm: frame.eye.rain24hMm,
+                        wmoCode: frame.eye.wmoCode,
+                        sustainedOutageHours: frame.impact.maxOutageHours,
+                        completeness: 1,
+                      }
+                    : undefined,
+                });
+                triggerFileDownload(`sim-sitrep-${stamp}.md`, md, 'text/markdown;charset=utf-8');
+              }}
+              title="Export simulated frame SitRep as Markdown"
+              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-[#CBD5E1] transition-colors hover:bg-white/[0.08] hover:text-[#F3F6FA]"
+            >
+              <span>MD</span>
+            </button>
           </div>
 
           {onToggleFullscreen && (

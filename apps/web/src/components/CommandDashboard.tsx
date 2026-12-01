@@ -9,6 +9,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CloudRain,
+  Download,
   Droplets,
   Layers,
   LayoutDashboard,
@@ -38,6 +39,7 @@ import {
 } from '@/lib/theme';
 import { MapCanvas, type GeoFeatureCollection, type StormOverlayData } from '@/components/MapCanvas';
 import { InspectorDrawer } from '@/components/InspectorDrawer';
+import { buildSitrepCsv, buildSitrepMarkdown, triggerFileDownload } from '@/lib/sitrepExport';
 import { SimulationPlayer } from '@/components/SimulationPlayer';
 import { StormSimulatorView } from '@/components/StormSimulatorView';
 import { useStormSimulation } from '@/hooks/useStormSimulation';
@@ -315,6 +317,31 @@ export function CommandDashboard({
       })
       .sort((a, b) => b.projected.activeScore - a.projected.activeScore);
   }, [projectedZones, activeProvince, searchQuery, tierFilter, criticalOnly]);
+
+  const handleExportSitrep = useCallback(
+    (format: 'csv' | 'md') => {
+      const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+      const scope = activeProvince === 'All' ? 'bicol' : activeProvince.toLowerCase().replace(/\s+/g, '-');
+      const modeLabel =
+        run.mode === 'scenario' ? `Scenario: ${run.scenarioSlug ?? 'preset'}` : 'Live Operational Feed';
+      if (format === 'csv') {
+        const csv = buildSitrepCsv({ zones: filteredZones, horizonHours });
+        triggerFileDownload(`sitrep-${scope}-${stamp}.csv`, csv, 'text/csv;charset=utf-8');
+      } else {
+        const md = buildSitrepMarkdown({
+          zones: filteredZones,
+          title: `Utility Storm Risk SitRep — ${activeProvince === 'All' ? 'Region V (Bicol)' : activeProvince}`,
+          subtitle: `${modeLabel} · ${filteredZones.length} filtered zones`,
+          horizonHours,
+          activeUtility,
+          weatherSummary: run.weatherSummary,
+          disclaimer: run.disclaimer,
+        });
+        triggerFileDownload(`sitrep-${scope}-${stamp}.md`, md, 'text/markdown;charset=utf-8');
+      }
+    },
+    [activeProvince, activeUtility, filteredZones, horizonHours, run.disclaimer, run.mode, run.scenarioSlug, run.weatherSummary]
+  );
 
   const totalPages = Math.max(1, Math.ceil(filteredZones.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -637,6 +664,28 @@ export function CommandDashboard({
                     </option>
                   ))}
                 </select>
+
+                <div className="hidden items-center gap-0.5 rounded-lg border border-white/[0.08] bg-[#11161D] p-0.5 md:flex">
+                  <button
+                    type="button"
+                    data-testid="export-sitrep-csv"
+                    onClick={() => handleExportSitrep('csv')}
+                    title="Export filtered zones as CSV"
+                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-[#CBD5E1] transition-colors hover:bg-white/[0.08] hover:text-[#F3F6FA]"
+                  >
+                    <Download className="h-3 w-3 text-emerald-400" />
+                    <span>CSV</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="export-sitrep-md"
+                    onClick={() => handleExportSitrep('md')}
+                    title="Export SitRep as Markdown"
+                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-[#CBD5E1] transition-colors hover:bg-white/[0.08] hover:text-[#F3F6FA]"
+                  >
+                    <span>MD</span>
+                  </button>
+                </div>
 
                 <Button
                   type="button"
