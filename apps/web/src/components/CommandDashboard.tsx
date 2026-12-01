@@ -267,6 +267,11 @@ export function CommandDashboard({
     [geojson.features, selectedSlug]
   );
 
+  const selectedZoneProfile = useMemo(
+    () => (selectedSlug ? zoneProfiles.find((zp) => zp.slug === selectedSlug) ?? null : null),
+    [zoneProfiles, selectedSlug]
+  );
+
   const projectedZones = useMemo(() => {
     return run.zones.map((z) => {
       const composite = scaleScoreForHorizon(z.scores.composite, horizonHours);
@@ -1065,6 +1070,7 @@ export function CommandDashboard({
       <InspectorDrawer
         run={run}
         zone={selectedZone}
+        zoneProfile={selectedZoneProfile}
         feature={selectedFeature}
         activeUtility={activeUtility}
         horizonHours={horizonHours}

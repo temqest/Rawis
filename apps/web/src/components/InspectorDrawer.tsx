@@ -7,12 +7,21 @@ import {
   Droplets,
   Info,
   MapPin,
+  RotateCcw,
+  Sliders,
   Wifi,
   X,
   Zap,
   ZoomIn,
 } from 'lucide-react';
-import type { BriefingResponse, LatestRiskResponse, UtilityType, ZoneRiskSnapshot } from '@usp/core';
+import { clamp, deriveZoneWeather, scoreZone } from '@usp/core/scoring';
+import type {
+  BriefingResponse,
+  LatestRiskResponse,
+  UtilityType,
+  ZoneProfile,
+  ZoneRiskSnapshot,
+} from '@usp/core';
 import {
   getTierForScore,
   getUtilityScoreColor,
@@ -26,6 +35,7 @@ import { buildMicroSectorsForFeature, type GeoFeature } from '@/lib/microGrid';
 interface InspectorDrawerProps {
   run: LatestRiskResponse;
   zone: ZoneRiskSnapshot | null;
+  zoneProfile?: ZoneProfile | null;
   feature?: GeoFeature | null;
   activeUtility?: UtilityType;
   horizonHours?: ForecastHorizonHours;
@@ -36,6 +46,7 @@ interface InspectorDrawerProps {
 export function InspectorDrawer({
   run,
   zone,
+  zoneProfile,
   feature,
   activeUtility = 'composite',
   horizonHours = 0,
@@ -44,6 +55,16 @@ export function InspectorDrawer({
 }: InspectorDrawerProps) {
   const [briefing, setBriefing] = useState<BriefingResponse | null>(null);
   const [loadingBriefing, setLoadingBriefing] = useState(false);
+  const [whatIfOpen, setWhatIfOpen] = useState(false);
+  const [backupBoostPct, setBackupBoostPct] = useState(0);
+  const [pumpDecouplePct, setPumpDecouplePct] = useState(0);
+  const [canopyClearPct, setCanopyClearPct] = useState(0);
+
+  useEffect(() => {
+    setBackupBoostPct(0);
+    setPumpDecouplePct(0);
+    setCanopyClearPct(0);
+  }, [zone?.slug]);
 
   useEffect(() => {
     if (!zone) {
@@ -89,6 +110,20 @@ export function InspectorDrawer({
       spread: highest.properties.activeScore - lowest.properties.activeScore,
     };
   }, [zone, feature, activeUtility, horizonHours]);
+
+  const hasWhatIf = backupBoostPct > 0 || pumpDecouplePct > 0 || canopyClearPct > 0;
+
+  const mitigatedZone = useMemo(() => {
+    if (!zone || !zoneProfile || !hasWhatIf) return null;
+    const adjustedProfile: ZoneProfile = {
+      ...zoneProfile,
+      backupMitigation: clamp(zoneProfile.backupMitigation + backupBoostPct / 100, 0, 1),
+      pumpPowerDependency: clamp(zoneProfile.pumpPowerDependency - pumpDecouplePct / 100, 0, 1),
+      canopyExposure: clamp(zoneProfile.canopyExposure - canopyClearPct / 100, 0, 1),
+    };
+    const zoneWeather = deriveZoneWeather(adjustedProfile, run.weatherSummary, run.scenarioSlug);
+    return scoreZone(adjustedProfile, zoneWeather, zone.confidence);
+  }, [zone, zoneProfile, hasWhatIf, backupBoostPct, pumpDecouplePct, canopyClearPct, run.weatherSummary, run.scenarioSlug]);
 
   if (!zone) return null;
 
@@ -174,9 +209,14 @@ export function InspectorDrawer({
             { key: 'internet' as const, label: 'Internet', Icon: Wifi, accent: 'text-violet-400' },
           ].map(({ key, label, Icon, accent }) => {
             const score = scaleScoreForHorizon(zone.scores[key], horizonHours);
-            const tier = getTierForScore(score);
+            const mitigatedScore = mitigatedZone
+              ? scaleScoreForHorizon(mitigatedZone.scores[key], horizonHours)
+              : null;
+            const delta = mitigatedScore !== null ? mitigatedScore - score : 0;
+            const displayScore = mitigatedScore ?? score;
+            const tier = getTierForScore(displayScore);
             const t = TIER_COLORS[tier];
-            const barColor = getUtilityScoreColor(key, score);
+            const barColor = getUtilityScoreColor(key, displayScore);
             return (
               <div
                 key={key}
@@ -188,7 +228,16 @@ export function InspectorDrawer({
                 </div>
                 <div className="mt-1.5 flex items-baseline justify-between">
                   <span className="font-mono-tabular text-xl font-semibold text-[#F3F6FA]">
-                    {score}
+                    {displayScore}
+                    {delta !== 0 && (
+                      <span
+                        className={`ml-1 text-[10px] font-medium ${
+                          delta < 0 ? 'text-emerald-400' : 'text-rose-400'
+                        }`}
+                      >
+                        {delta > 0 ? `+${delta}` : delta}
+                      </span>
+                    )}
                   </span>
                   <span className="text-[10px] font-medium uppercase" style={{ color: t.text }}>
                     {t.label}
@@ -197,13 +246,122 @@ export function InspectorDrawer({
                 <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
                   <div
                     className="bar-transition h-full rounded-full"
-                    style={{ width: `${score}%`, backgroundColor: barColor }}
+                    style={{ width: `${displayScore}%`, backgroundColor: barColor }}
                   />
                 </div>
               </div>
             );
           })}
         </div>
+
+        {/* What-If Mitigation Simulator */}
+        {zoneProfile && (
+          <div
+            data-testid="what-if-mitigation"
+            className="rounded-lg border border-white/[0.08] bg-white/[0.02] p-3.5"
+          >
+            <div className="flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => setWhatIfOpen((prev) => !prev)}
+                className="flex items-center gap-2 text-left text-[11px] font-semibold uppercase tracking-wider text-[#9AA7B8] hover:text-[#F3F6FA]"
+              >
+                <Sliders className="h-3.5 w-3.5 text-emerald-400" />
+                <span>What-If Mitigation</span>
+                {hasWhatIf && mitigatedZone && (
+                  <span className="font-mono-tabular rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] text-emerald-300">
+                    Composite {scaleScoreForHorizon(mitigatedZone.scores.composite, horizonHours) - compositeScore} pts
+                  </span>
+                )}
+              </button>
+              <div className="flex items-center gap-2">
+                {hasWhatIf && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBackupBoostPct(0);
+                      setPumpDecouplePct(0);
+                      setCanopyClearPct(0);
+                    }}
+                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-[#9AA7B8] hover:bg-white/[0.06] hover:text-[#F3F6FA]"
+                    title="Reset mitigation parameters"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    Reset
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setWhatIfOpen((prev) => !prev)}
+                  className="text-[10px] font-medium text-sky-300 hover:text-sky-200"
+                >
+                  {whatIfOpen ? 'Hide' : 'Simulate'}
+                </button>
+              </div>
+            </div>
+
+            {whatIfOpen && (
+              <div className="mt-3 space-y-3 border-t border-white/[0.07] pt-3 text-xs">
+                <div>
+                  <div className="mb-1 flex justify-between text-[11px]">
+                    <span className="text-[#CBD5E1]">Mobile Generator / Backup Boost</span>
+                    <span className="font-mono-tabular text-emerald-300">+{backupBoostPct}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={40}
+                    step={5}
+                    value={backupBoostPct}
+                    onChange={(e) => setBackupBoostPct(Number(e.target.value))}
+                    aria-label="Mobile Generator Backup Boost"
+                    className="h-1.5 w-full cursor-pointer accent-emerald-400"
+                  />
+                </div>
+                <div>
+                  <div className="mb-1 flex justify-between text-[11px]">
+                    <span className="text-[#CBD5E1]">Dedicated Pump Power Decoupling</span>
+                    <span className="font-mono-tabular text-sky-300">-{pumpDecouplePct}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={35}
+                    step={5}
+                    value={pumpDecouplePct}
+                    onChange={(e) => setPumpDecouplePct(Number(e.target.value))}
+                    aria-label="Dedicated Pump Power Decoupling"
+                    className="h-1.5 w-full cursor-pointer accent-sky-400"
+                  />
+                </div>
+                <div>
+                  <div className="mb-1 flex justify-between text-[11px]">
+                    <span className="text-[#CBD5E1]">Pre-Storm Canopy Clearing</span>
+                    <span className="font-mono-tabular text-amber-300">-{canopyClearPct}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={30}
+                    step={5}
+                    value={canopyClearPct}
+                    onChange={(e) => setCanopyClearPct(Number(e.target.value))}
+                    aria-label="Pre-Storm Canopy Clearing"
+                    className="h-1.5 w-full cursor-pointer accent-amber-400"
+                  />
+                </div>
+                {mitigatedZone && (
+                  <div className="flex items-center justify-between rounded bg-emerald-500/10 px-2.5 py-1.5 text-[11px] text-emerald-200">
+                    <span>Projected Composite Risk</span>
+                    <span className="font-mono-tabular font-semibold">
+                      {compositeScore} → {scaleScoreForHorizon(mitigatedZone.scores.composite, horizonHours)}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Intra-Area Micro-Sector Variance */}
         {microStats && (
